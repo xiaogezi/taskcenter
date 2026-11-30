@@ -9,12 +9,12 @@ import { promisify } from "node:util";
 import { createHookTransport } from "./hook-transport.mjs";
 import { occupiesSession } from "../lib/task-workspace.mjs";
 import { taskTimeState } from "../app/task-time-state.mjs";
-import { isSubagentSession } from "./harnesses/codex-session.mjs";
+import { isSubagentSession, readSessionMetadata } from "./harnesses/codex-session.mjs";
 import { classifyGateDenial, evaluateGateDenials, formatGateDenialAssessment, NO_ACTIVE_TASK_RECOVERY } from "./governance-metrics.mjs";
 import { inspectManagedReport, inspectManagedReportContent, repairManagedReportHash } from "./scheduled-report-probe.mjs";
 import { sessionRegistryPath, setSessionScheduledReadonlyProfile } from "./task-ledger.mjs";
 import { inspectionBatch } from "./inspection-command.mjs";
-import { explorationCommand } from "./jev-inspection.mjs";
+import { explorationArgs, explorationCommand } from "./jev-inspection.mjs";
 import { isTrustedInspectionEntry } from "./trusted-cli-identity.mjs";
 import { inspectTrustedCli } from "./trusted-cli-inspection.mjs";
 import { isTrustedSystemQuery } from "./network-inspection.mjs";
@@ -146,17 +146,22 @@ try {
         process.exit(0);
       }
     }
-    if (agent === "codex" && !scheduledReadonly && prepared?.active_task === null
-      && event.session_id === sessionId && typeof event.turn_id === "string"
-      && ["Bash", "exec_command"].includes(event.tool_name) && !hasCustomExecutionShell(event)
-      && isKnownOrdinarySession() && isFastPathWorkdirWithinWorkspace(event)) {
-      const command = explorationCommand(event.tool_input?.command ?? event.tool_input?.cmd, sessionId, event.turn_id);
+    const exploration = event.tool_input?.command ?? event.tool_input?.cmd;
+    if (agent === "codex" && prepared?.active_task === null
+      && ["Bash", "exec_command"].includes(event.tool_name) && explorationArgs(exploration)) {
+      const reject = reason => { throw new Error(`JEV_EXPLORE_PRECONDITION：${reason}；未执行 Jev，不应通过创建无关任务重试。`); };
+      if (event.session_id !== sessionId || typeof event.turn_id !== "string") reject("缺少有效宿主 Session/Turn 身份");
+      if (hasCustomExecutionShell(event)) reject("不支持自定义 shell");
+      if (!isKnownOrdinarySession({ allowSessionStartWorkspace: true })) reject("登记身份或工作目录与宿主会话元数据不匹配");
+      if (!isFastPathWorkdirWithinWorkspace(event)) reject("显式执行目录不在宿主工作区内");
+      const command = explorationCommand(exploration, sessionId, event.turn_id);
       if (command) {
         process.stdout.write(JSON.stringify({
           hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { command } },
         }));
         process.exit(0);
       }
+      reject("命令格式、安装身份、环境或轮次 ID 校验失败");
     }
     if (await isL0ReadOnlyInspection(event)) {
       await recordL0Audit();
@@ -762,14 +767,17 @@ function isTrustedRecoveryCommand(payload) {
   return false;
 }
 
-function isKnownOrdinarySession() {
+function isKnownOrdinarySession({ allowSessionStartWorkspace = false } = {}) {
   try {
     const registry = JSON.parse(readFileSync(sessionRegistryPath, "utf8"));
     if (!registry || typeof registry !== "object" || Array.isArray(registry)) return false;
     const entry = registry[sessionId];
     return Boolean(entry && typeof entry === "object" && !Array.isArray(entry)
       && entry.sessionId === sessionId && entry.registeredAt
-      && typeof entry.workspace === "string" && entry.workspace === workspace
+      && typeof entry.workspace === "string" && (entry.workspace === workspace
+        // Task registration may move to a worktree while Codex keeps its startup cwd.
+        // Only the fixed Jev explorer may use this independently verified host identity.
+        || allowSessionStartWorkspace && readSessionMetadata(sessionId)?.cwd === workspace)
       && !entry.scheduledReadonly);
   } catch { return false; }
 }

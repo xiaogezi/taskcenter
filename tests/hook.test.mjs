@@ -595,6 +595,52 @@ test("L0 仅向已登记且无任务 Session 放行确定性只读命令", async
   assert.equal(tasks.filter((task) => task.sessionId === sessionId).length, 0);
 });
 
+test("Jev exploration accepts verified startup cwd after task workspace changes, without weakening other gates", async t => {
+  const entry = join(homedir(), ".local/bin/jev-decision");
+  if (!existsSync(entry)) { t.skip("Jev is not installed on this host"); return; }
+  const session_id = "019f0000-0000-7000-8000-000000000198";
+  const turn_id = "019f0000-0000-7000-8000-000000000199";
+  const startup = join(tempDir, "jev-startup"), worktree = join(tempDir, "jev-worktree");
+  await mkdir(startup, { recursive: true });
+  await mkdir(worktree, { recursive: true });
+  await mkdir(paths.TASKCENTER_SESSIONS_ROOT, { recursive: true });
+  const metadataPath = join(paths.TASKCENTER_SESSIONS_ROOT, `rollout-${session_id}.jsonl`);
+  const metadata = id => JSON.stringify({ type: "session_meta", payload: { id, cwd: startup, source: "vscode" } }) + "\n";
+  await writeFile(metadataPath, metadata(session_id));
+  assert.equal((await runHook("session-start", "codex", { session_id, cwd: worktree })).code, 0);
+  const cmd = `'${entry}' explore '{"sanitized":true}'`;
+  const payload = { session_id, turn_id, cwd: startup, tool_name: "exec_command", tool_input: { cmd } };
+  for (const cwd of [startup, worktree]) {
+    const allowed = await runHook("pre-tool-use", "codex", { ...payload, cwd });
+    assert.equal(allowed.code, 0, allowed.stderr);
+    const output = JSON.parse(allowed.stdout).hookSpecificOutput;
+    assert.equal(output.permissionDecision, "allow");
+    assert.match(output.updatedInput.command, new RegExp(session_id));
+    assert.match(output.updatedInput.command, new RegExp(turn_id));
+  }
+  for (const denied of [
+    { ...payload, cwd: tempDir },
+    { ...payload, turn_id: undefined },
+    { ...payload, turn_id: "invalid" },
+    { ...payload, tool_input: { cmd, shell: "/bin/zsh" } },
+    { ...payload, tool_input: { cmd, workdir: worktree } },
+    { ...payload, tool_input: { cmd: `'${entry}' explore '{"task_id":null}'` } },
+  ]) {
+    const result = await runHook("pre-tool-use", "codex", denied);
+    assert.equal(result.code, 2, result.stdout);
+    assert.match(result.stderr, /JEV_EXPLORE_PRECONDITION/);
+  }
+  await writeFile(metadataPath, metadata("different-session"));
+  const wrongIdentity = await runHook("pre-tool-use", "codex", payload);
+  assert.equal(wrongIdentity.code, 2);
+  assert.match(wrongIdentity.stderr, /JEV_EXPLORE_PRECONDITION/);
+  await rm(metadataPath);
+  assert.equal((await runHook("pre-tool-use", "codex", payload)).code, 2);
+  const write = await runHook("pre-tool-use", "codex", { ...payload, tool_input: { cmd: "touch sentinel" } });
+  assert.equal(write.code, 2);
+  assert.match(write.stderr, /TASKCENTER_NO_ACTIVE_TASK/);
+});
+
 test("L0 历史本机查询与 RTK read 不要求任务，危险参数仍拒绝", async () => {
   const session_id = "local-query-history";
   await runHook("session-start", "codex", { session_id, cwd: rootPath });

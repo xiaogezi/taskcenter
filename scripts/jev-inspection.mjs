@@ -40,11 +40,17 @@ export function isReadOnlyJev(tokens, options) {
   return Boolean(trustedJevEntry(tokens[0], options));
 }
 
-export function explorationCommand(command, sessionId, turnId, options) {
+export function explorationArgs(command) {
   if (typeof command !== "string" || Buffer.byteLength(command) > 24000) return null;
   const tokens = inspectionWords(command);
   if (!tokens) return null;
   const args = ["rtk", "/opt/homebrew/bin/rtk"].includes(tokens[0]) && tokens[1] === "proxy" ? tokens.slice(2) : tokens;
+  return ["jev-decision", "jev-decision.mjs"].includes(args[0]?.split("/").at(-1)) && args[1] === "explore" ? args : null;
+}
+
+export function explorationCommand(command, sessionId, turnId, options) {
+  const args = explorationArgs(command);
+  if (!args) return null;
   const [entry, subcommand, payload] = args;
   if (subcommand !== "explore" || args.length !== 3) return null;
   const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

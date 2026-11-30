@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 修复任务切换到 worktree 后 Jev explore 因宿主保留启动目录而被误拒绝的问题；仅在本机会话元数据确认同一身份和启动目录后兼容，保留指纹与执行边界校验，并明确报告探索入口前提失败。
+
 - 恢复 Jev explore 对已审核文件租约依赖的指纹匹配；依赖漂移时明确报告失配文件与复核路径，安装验证不再静默跳过指纹失配。
 
 - 修复 Context 对已释放任务误报恢复成功，以及历史会话不可读阻塞同工作区维护接续的问题；仍检查活跃 CLI。

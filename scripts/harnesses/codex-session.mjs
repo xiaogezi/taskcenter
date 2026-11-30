@@ -76,8 +76,13 @@ export function isSubagentSession(sessionId, agent, event = {}) {
   // Claude provides agent_id on subagent hook events; Codex records its origin in session_meta.
   if (agent === "claude") return typeof event.agent_id === "string" && Boolean(event.agent_id.trim());
   if (agent !== "codex" || !sessionId) return false;
+  const metadata = readSessionMetadata(sessionId);
+  return Boolean(metadata && (metadata.thread_source === "subagent" || metadata.source?.subagent));
+}
+
+export function readSessionMetadata(sessionId) {
   const path = findSessionPath(sessionId);
-  if (!path) return false;
+  if (!path) return null;
   let descriptor;
   try {
     descriptor = openSync(path, "r");
@@ -85,9 +90,8 @@ export function isSubagentSession(sessionId, agent, event = {}) {
     const bytes = readSync(descriptor, buffer, 0, buffer.length, 0);
     const firstLine = buffer.subarray(0, bytes).toString("utf8").split("\n", 1)[0];
     const item = JSON.parse(firstLine);
-    return item.type === "session_meta" && item.payload?.id === sessionId
-      && (item.payload.thread_source === "subagent" || Boolean(item.payload.source?.subagent));
-  } catch { return false; }
+    return item.type === "session_meta" && item.payload?.id === sessionId ? item.payload : null;
+  } catch { return null; }
   finally { if (descriptor !== undefined) closeSync(descriptor); }
 }
 
