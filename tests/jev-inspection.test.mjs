@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -40,14 +40,23 @@ test("Jev report validates exact query and complete reviewed local import graph"
   rmSync(dependency); symlinkSync(outside, dependency);
   assert.equal(isReadOnlyJev([alias, "report"], options), false, "same-content symlink must not change relative import resolution");
   rmSync(dependency); writeFileSync(dependency, "mcp/runtime/file-lease.mjs", { mode: 0o755 });
+  writeFileSync(dependency, "changed lease");
+  assert.equal(isReadOnlyJev([alias, "report"], options), false);
+  assert.throws(() => explorationCommand(command, session, turn, options), /JEV_AUDIT_FINGERPRINT_MISMATCH.*mcp\/runtime\/file-lease.mjs/);
+  writeFileSync(dependency, "mcp/runtime/file-lease.mjs");
   writeFileSync(join(root, "mcp/runtime/path-safety.mjs"), "replacement");
   assert.equal(isReadOnlyJev([alias, "report"], options), false);
-  assert.equal(explorationCommand(command, session, turn, options), null);
+  assert.throws(() => explorationCommand(command, session, turn, options), /JEV_AUDIT_FINGERPRINT_MISMATCH.*mcp\/runtime\/path-safety.mjs/);
+  writeFileSync(join(root, "mcp/runtime/path-safety.mjs"), "mcp/runtime/path-safety.mjs");
+  writeFileSync(installed, "changed entry");
+  assert.equal(isReadOnlyJev([alias, "report"], options), false);
+  assert.throws(() => explorationCommand(command, session, turn, options), /JEV_AUDIT_FINGERPRINT_MISMATCH.*scripts\/jev-decision.mjs/);
 });
 
-test("installed audited Jev report is routed through trusted CLI with RTK", () => {
+test("installed audited Jev report is routed through trusted CLI with RTK", t => {
   const entry = join(homedir(), ".local/bin/jev-decision");
-  if (!isReadOnlyJev([entry, "report"])) return;
+  if (!existsSync(entry)) { t.skip("Jev is not installed on this host"); return; }
+  assert.equal(isReadOnlyJev([entry, "report"]), true, "Installed Jev audit fingerprint drift must fail, not silently skip");
   const context = { cwd: process.cwd(), workspace: process.cwd() };
   assert.equal(inspectTrustedCli(["rtk", "proxy", entry, "report", "task-a"], context), true);
   assert.equal(inspectTrustedCli(["/tmp/rtk", "proxy", entry, "report"], context), false);
