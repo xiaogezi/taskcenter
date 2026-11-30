@@ -1,6 +1,6 @@
 {
   "harness": "claude",
-  "model": "gpt-6.1-sol",
+  "model": "gpt-6.2-sol",
   "provider": "openai",
   "effort": "low",
   "automatic": { "enabled": true, "scope": "all_projects", "actions": true }
