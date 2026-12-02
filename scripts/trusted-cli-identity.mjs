@@ -31,19 +31,22 @@ export function isTrustedInspectionEntry(entry, { cwd = process.cwd(), path = pr
     try { const stat = statSync(candidate); return stat.isFile() && Boolean(stat.mode & 0o111); }
     catch { return false; }
   });
-  if (selected === chatgptRgPath) return isTrustedChatgptRg(selected);
+  if (codexRgPaths.includes(selected)) return isTrustedCodexRg(selected);
   return Boolean(selected && locations.some(installed => isTrustedCliEntry(selected, { installed, aliases: [] })));
 }
 
-const chatgptRgPath = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/rg";
+const codexRgPaths = [
+  "/Applications/ChatGPT.app/Contents/Resources/codex-cli/codex-path/rg",
+  "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex-path/rg",
+];
 const chatgptRgRequirement = '=identifier "com.openai.codex.rg" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"';
 
-function isTrustedChatgptRg(entry) {
-  if (process.platform !== "darwin" || entry !== chatgptRgPath) return false;
+function isTrustedCodexRg(entry) {
+  if (process.platform !== "darwin" || !codexRgPaths.includes(entry)) return false;
   try {
     // Only this installed executable is supported, not its containing directory,
     // a project alias, or a replacement symlink. Verify trust, not display output.
-    if (realpathSync(entry) !== chatgptRgPath) return false;
+    if (realpathSync(entry) !== entry) return false;
     execFileSync("/usr/bin/codesign", ["--verify", "--strict", "-R", chatgptRgRequirement, entry], {
       stdio: "ignore", timeout: 3000,
     });

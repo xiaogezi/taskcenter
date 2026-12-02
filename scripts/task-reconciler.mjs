@@ -108,9 +108,9 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
       } else basis = task.executionReconciliation?.terminal?.at === runs.at(-1).ended_at
         ? task.executionReconciliation.basis
         : `run:${runs.at(-1).run_id}/${runs.at(-1).ended_reason}@${runs.at(-1).ended_at}`;
-      // Do not infer inactivity for a client whose live state could not be inspected.
+      // Known I/O failures stay protected; clients without file probes use ledger inactivity.
       const reason = autoArchiveReason(task, { policy, sessionMissing, maintenanceActive: maintenanceOwnsTask(task, maintenancePath),
-        sessionReadFailed: sessionReadFailed || (taskSessionAgent(task) !== "codex" && inspectSession === inspectSessionStateAsync) });
+        sessionReadFailed });
       if (reason) {
         // Backfill evidence-ready deliveries through accept_ready before retiring stale work.
         if (autoAcceptanceEvent(task, policy)) continue;

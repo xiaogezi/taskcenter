@@ -575,6 +575,19 @@ const server = createServer(async (request, response) => {
       } else {
         const taskId = url.searchParams.get("task_id") || "";
         const sessionId = url.searchParams.get("session_id") || "";
+        if (url.searchParams.has("limit")) {
+          const limit = Number(url.searchParams.get("limit")), offset = Number(url.searchParams.get("offset") || 0);
+          if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isSafeInteger(offset) || offset < 0)
+            throw new TaskLedgerError(400, "分页参数无效。");
+          const selected = taskId ? [loadTaskById(taskId)].filter(Boolean) : loadTasks().slice().reverse();
+          const matching = selected.filter(task => (!sessionId || task.sessionId === sessionId)
+            && (taskId || url.searchParams.get("include_archived") === "true" || !task.archivedAt)
+            && (!url.searchParams.get("status") || task.status === url.searchParams.get("status")));
+          const page = matching.slice(offset, offset + limit);
+          sendJson(response, 200, { tasks: url.searchParams.get("view") === "summary" ? page.map(taskSummary) : page,
+            total: matching.length, returned: page.length, has_more: offset + page.length < matching.length });
+          return;
+        }
         if (taskId) {
           // Select before completion/timing hydration; exact ownership reads must not hydrate unrelated tasks.
           const task = loadTaskById(taskId);

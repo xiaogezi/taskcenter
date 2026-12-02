@@ -2871,9 +2871,9 @@ test("MCP task_query 精准查询、view 摘要、session 交集与失败可区�
     seen.push(request.url);
     if (request.url.startsWith("/pages/tasks")) {
       const url = new URL(request.url, "http://localhost");
-      const page = Number(url.searchParams.get("page") || 1);
+      const page = Number(url.searchParams.get("offset") || 0);
       response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify({ tasks: [{ id: `page-${page}`, status: "planned" }], totalPages: 2 }));
+      response.end(JSON.stringify({ tasks: [{ id: `page-${page}`, status: "planned" }], total: 2, returned: 1, has_more: page === 0 }));
       return;
     }
     if (request.url?.includes("bad-json")) {
@@ -2891,13 +2891,27 @@ test("MCP task_query 精准查询、view 摘要、session 交集与失败可区�
   await pageClient.connect(new StdioClientTransport({ command: process.execPath, args: ["scripts/taskcenter-mcp.mjs"], env: { ...process.env, TASKCENTER_CONTROL_URL: `${stubBase}/pages` }, cwd: root }));
   context.after(() => pageClient.close().catch(() => {}));
   const pages = JSON.parse(textOf(await pageClient.callTool({ name: "taskcenter_task_query", arguments: { view: "summary" } })));
-  assert.deepEqual(pages.tasks.map(task => task.id), ["page-1", "page-2"], "显式全列表摘要续读全部页");
-  assert.equal(seen.length, 2);
-  assert.ok(seen.every(url => url.includes("view=summary") && url.includes("page_size=500")));
-  await pageClient.callTool({ name: "taskcenter_task_query", arguments: {} });
-  assert.equal(seen.at(-1), "/pages/tasks", "旧无过滤调用使用原无分页full入口");
-  await pageClient.callTool({ name: "taskcenter_task_query", arguments: { task_id: "target", session_id: "owner" } });
-  assert.equal(seen.at(-1), "/pages/tasks?task_id=target&session_id=owner", "精准交集在HTTP请求中下推");
+  assert.deepEqual(pages.tasks.map(task => task.id), ["page-0"], "一次只请求一页");
+  assert.equal(seen.length, 1);
+  assert.match(seen[0], /limit=50/); assert.match(seen[0], /include_archived=false/);
+  assert.equal(pages.has_more, true);
+  await pageClient.callTool({ name: "taskcenter_task_query", arguments: { limit: 1, offset: 1, status: "planned", include_archived: true } });
+  assert.match(seen.at(-1), /offset=1/); assert.match(seen.at(-1), /status=planned/); assert.match(seen.at(-1), /include_archived=true/);
+  const first = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { view: "summary", limit: 5 } })));
+  assert.equal(first.returned, 5); assert.equal(first.total, 21); assert.equal(first.has_more, true);
+  const tail = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { view: "summary", limit: 5, offset: 20 } })));
+  assert.equal(tail.returned, 1); assert.equal(tail.has_more, false);
+  const archived = await fetch(`${base}/task-events`, { method: "POST", headers: taskHeaders(), body: JSON.stringify({
+    type: "task.report", task_id: "q1-task", session_id: "q1-session", event_id: "q1-archive", archived_at: new Date().toISOString(),
+  }) });
+  assert.equal(archived.status, 200, await archived.text());
+  const hidden = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { view: "summary", status: "done_claimed" } })));
+  assert.equal(hidden.total, 0);
+  const included = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { view: "summary", include_archived: true, status: "done_claimed" } })));
+  assert.equal(included.total, 1);
+  const archivedExact = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { view: "summary", task_id: "q1-task" } })));
+  assert.equal(archivedExact.returned, 1);
+  assert.equal(archivedExact.tasks[0].id, "q1-task");
 
   for (const [name, url] of [["http-500", stubBase], ["invalid-json", `${stubBase}/bad-json?x=1`]]) {
     const failingTransport = new StdioClientTransport({

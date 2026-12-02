@@ -328,15 +328,27 @@ toolRegistry.register("taskcenter_task_acceptance_report", {
 
 toolRegistry.register("taskcenter_task_query", {
   title: "查询 TaskCenter 任务",
-  description: "查询任务账本；Codex 适配器可按 Session 过滤，通用客户端可省略 Session。task_id 走服务端精准查询并与 session_id 求交集；默认 view=full，显式 view=summary 只返回裁剪摘要。",
+  description: "分页查询任务。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(),
     task_id: z.string().max(200).optional(),
     view: z.enum(["summary", "full"]).optional(),
+    status: z.string().min(1).max(100).optional(),
+    include_archived: z.boolean().optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+    offset: z.number().int().min(0).optional(),
   }).strict(),
-}, async ({ session_id, task_id, view }) => {
+}, async (input) => {
   try {
-    return result({ tasks: await queryTasks({ task_id, session_id, view }) });
+    const params = new URLSearchParams(Object.entries({ ...input, limit: input.limit ?? 50, offset: input.offset ?? 0,
+      include_archived: input.include_archived ?? false }).map(([key, value]) => [key, String(value)]));
+    const response = await fetch(`${controlServerUrl}/tasks?${params}`).catch(cause => {
+      throw Object.assign(new Error("TaskCenter 控制服务不可用。", { cause }), { code: "TASKCENTER_UNAVAILABLE" });
+    });
+    const payload = await readJson(response);
+    if (!Array.isArray(payload?.tasks)) throw new Error("TaskCenter 任务响应缺少 tasks 数组。");
+    if (input.view === "summary") payload.tasks = summarizeTasks(payload.tasks);
+    return result(payload, input.view === "summary" ? { maxBytes: 128 * 1024 } : undefined);
   } catch (error) {
     return result({ error: error.code || "TASKCENTER_REQUEST_FAILED", message: error.message });
   }
@@ -556,6 +568,10 @@ async function queryTasks({ task_id, session_id, view } = {}) {
     if (!Number.isSafeInteger(payload.totalPages) || !payload.tasks.length) throw new Error("TaskCenter 任务分页响应无效。");
   }
   if (view !== "summary") return tasks;
+  return summarizeTasks(tasks);
+}
+
+function summarizeTasks(tasks) {
   const fields = ["id", "sessionId", "title", "goal", "status", "currentStep", "nextAction", "blocker", "verificationStatus", "reviewStatus", "acceptanceStatus", "currentSubject", "contractRevision", "contractFingerprint", "updatedAt", "agent_guidance"];
   return tasks.map(task => ({
     ...Object.fromEntries(fields.filter(key => Object.hasOwn(task, key)).map(key => [key, task[key]])),
@@ -698,11 +714,11 @@ async function readJson(response) {
   return payload;
 }
 
-function result(payload) {
+function result(payload, options) {
   if (payload?.error && !payload.assessment) payload = { ...payload, accepted: false,
     assessment: evaluateGateDenials([], { category: classifyGateDenial({ message: `${payload.error} ${payload.message || ""} ${payload.code || ""}` }) }),
   };
-  return { content: [{ type: "text", text: JSON.stringify(boundedResponse(payload)) }] };
+  return { content: [{ type: "text", text: JSON.stringify(boundedResponse(payload, options)) }] };
 }
 
 toolRegistry.install();

@@ -852,10 +852,11 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
     return allowed.includes(name) && isReadOnlyCommand(remote, false, "/", depth + 1, true);
   } });
   if (trusted !== null) return !heredoc && trusted;
-  // Fixed local macOS query; do not add /usr/sbin to the generic inventory.
-  if (!remote && process.platform === "darwin" && !heredoc && words.length === 2
-    && words[0] === "/usr/sbin/scutil" && words[1] === "--proxy") {
-    return isTrustedSystemQuery(words[0], "scutil", "/usr/sbin/scutil");
+  // scutil lives outside the generic inventory; validate its exact installed identity.
+  const systemWords = basename(words[0]) === "rtk" ? words.slice(words[1] === "proxy" ? 2 : 1) : words;
+  if (!remote && process.platform === "darwin" && !heredoc && systemWords.length === 2
+    && ["scutil", "/usr/sbin/scutil"].includes(systemWords[0]) && systemWords[1] === "--proxy") {
+    return isTrustedSystemQuery(systemWords[0], "scutil", "/usr/sbin/scutil");
   }
   if (!remote && !isTrustedInspectionEntry(words[0], { cwd })) return false;
   const tokens = [...words];
@@ -921,6 +922,8 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
   if (executable === "adb") return args.length === 1 && args[0] === "version" || args[0] === "devices" && (args.length === 1 || args.length === 2 && args[1] === "-l");
   if (["pwd", "ls", "cat", "head", "tail", "wc", "du", "stat", "file"].includes(executable)) return true;
   if (executable === "rg") return !args.some((token) => /^--(?:pre|hostname-bin)(?:=|$)/.test(token));
+  if (executable === "grep") return !args.some(token => /^--(?:pre|hostname-bin)(?:=|$)/.test(token));
+  if (executable === "pgrep") return args.length > 0 && !args.some(token => token === "--signal" || token.startsWith("--signal=") || /^-[^-]*[LS]/.test(token));
   if (executable === "jq") return !args.some((token) => /^(?:--(?:run-tests|from-file|library-path)(?:=|$)|-[fL])/.test(token));
   if (executable === "awk") {
     // Deliberately support print-only programs; arbitrary awk can execute/write.

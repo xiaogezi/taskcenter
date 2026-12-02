@@ -569,7 +569,7 @@ test("Hook 拒绝即时记录安全分类并给出可执行恢复步骤", async 
 test("L0 仅向已登记且无任务 Session 放行确定性只读命令", async () => {
   const sessionId = "019f0000-0000-7000-8000-000000000089";
   assert.equal((await runHook("session-start", "codex", { session_id: sessionId, cwd: "/work" })).code, 0);
-  for (const command of ["pwd", "cat README.md", "sed -n '1,2p' README.md", "sed -n '/hello/p' README.md", "git status", "git diff", "git ls-files", "find . -maxdepth 1", "rtk rg TaskCenter README.md", "rtk rg 'foo|bar' README.md", "rtk proxy rg 'foo|bar' README.md", "adb devices -l", "/opt/android/adb version", "pwd; ls", "cat x | head", "rg foo README.md && git status", "jq '.[0]' data.json", "awk 'NR<=10 {print $0}' README.md", "cat <<'EOF'\nhello\nEOF"]) {
+  for (const command of ["pgrep -fl node", "grep -rn TaskCenter scripts", "rg -n TaskCenter README.md", "pwd", "cat README.md", "sed -n '1,2p' README.md", "sed -n '/hello/p' README.md", "git status", "git diff", "git ls-files", "find . -maxdepth 1", "rtk rg TaskCenter README.md", "rtk rg 'foo|bar' README.md", "rtk proxy rg 'foo|bar' README.md", "adb devices -l", "/opt/android/adb version", "pwd; ls", "cat x | head", "rg foo README.md && git status", "jq '.[0]' data.json", "awk 'NR<=10 {print $0}' README.md", "cat <<'EOF'\nhello\nEOF"]) {
     const allowed = await runHook("pre-tool-use", "codex", { session_id: sessionId, cwd: "/work", tool_name: "exec_command", tool_input: { cmd: command } });
     assertInstalledL0(allowed, command, "/work");
   }
@@ -578,7 +578,7 @@ test("L0 仅向已登记且无任务 Session 放行确定性只读命令", async
     assert.equal(blocked.code, 2, command);
     assert.match(blocked.stderr, /不满足 L0 确定性只读规则/);
   }
-  for (const command of ['rtk rg --pre="touch sentinel" x', 'rg --hostname-bin=evil x', 'adb shell id', 'adb devices -l; adb reboot', 'cat /tmp/auth.json', 'rtk proxy rg "$(touch sentinel)" .']) {
+  for (const command of ['scutil --set HostName unsafe', 'rg --pre evil x', 'pgrep node > out', 'grep x $(pwd)', 'pgrep `pwd`', 'rtk rg --pre="touch sentinel" x', 'rg --hostname-bin=evil x', 'adb shell id', 'adb devices -l; adb reboot', 'cat /tmp/auth.json', 'rtk proxy rg "$(touch sentinel)" .']) {
     const blocked = await runHook("pre-tool-use", "codex", { session_id: sessionId, cwd: "/work", tool_name: "exec_command", tool_input: { cmd: command } });
     assert.equal(blocked.code, 2, command);
   }
@@ -2146,7 +2146,7 @@ test("L0 快速通道不等待控制服务且不绕过定时会话与危险操�
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /L0 确定性只读检查放行.*快速放行/);
   }
-  const proxyQuery = "/usr/sbin/scutil --proxy";
+  const proxyQuery = "scutil --proxy";
   if (process.platform === "darwin" && existsSync("/usr/sbin/scutil")) {
     const result = await runHook("pre-tool-use", "codex", event(proxyQuery), [], url, env);
     assert.equal(result.code, 0, result.stderr);
@@ -2183,7 +2183,7 @@ test("L0 快速通道不等待控制服务且不绕过定时会话与危险操�
   const symlinkEscape = await runHook("pre-tool-use", "codex", { session_id: linkedSession, cwd: tempDir, tool_name: "exec_command", tool_input: { cmd: "pwd", workdir: linkPath } }, [], url, env);
   assert.equal(symlinkEscape.code, 2);
   assert.doesNotMatch(symlinkEscape.stdout, /快速放行/);
-  for (const cmd of ["touch sentinel", "/usr/sbin/scutil --proxy unexpected", "scutil --proxy",
+  for (const cmd of ["touch sentinel", "/usr/sbin/scutil --proxy unexpected", "scutil --set HostName unsafe",
     ...(process.platform !== "darwin" ? [proxyQuery] : [])]) {
     const denied = await runHook("pre-tool-use", "codex", event(cmd), [], url, env);
     assert.equal(denied.code, 2);
@@ -2197,4 +2197,10 @@ test("L0 快速通道不等待控制服务且不绕过定时会话与危险操�
   await writeFile(registryPath, "{");
   const corrupt = await runHook("pre-tool-use", "codex", event("pwd"), [], url, env);
   assert.equal(corrupt.code, 2);
+});
+
+test("Codex npm bundled rg validates fixed installation signature and rejects project impostors", () => {
+  const entry = "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex-path/rg";
+  if (process.platform === "darwin" && existsSync(entry)) assert.equal(isTrustedInspectionEntry(entry), true);
+  assert.equal(isTrustedInspectionEntry("./node_modules/@openai/codex/rg"), false);
 });

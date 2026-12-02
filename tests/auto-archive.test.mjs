@@ -24,9 +24,9 @@ function reset() {
   for (const name of ["TASK_EVENTS", "TASK_LEDGER", "TASK_EVENT_IDS", "SESSION_REGISTRY", "SESSION_MERGES", "TASK_RECONCILE"]) rmSync(process.env[`TASKCENTER_${name}_PATH`], { force: true });
   setPolicy(policy);
 }
-function create(id, profile = "standard") {
-  recordTaskEvent({ type: "session.register", session_id: `session-${id}`, agent: "codex" });
-  return recordTaskEvent({ type: "task.create", task_id: id, session_id: `session-${id}`, agent: "codex", goal: "保留契约",
+function create(id, profile = "standard", agent = "codex") {
+  recordTaskEvent({ type: "session.register", session_id: `session-${id}`, agent });
+  return recordTaskEvent({ type: "task.create", task_id: id, session_id: `session-${id}`, agent, goal: "保留契约",
     scope: ["本任务"], non_goals: [], workflow_profile: profile, review_policy: "recommended",
     acceptance_criteria: [{ id: "a", description: "实际交付", required: true }],
     ...(profile === "fast" ? {} : { verification_plan: [{ id: "v", title: "验证", kind: "test", required: true }] }),
@@ -165,4 +165,35 @@ test("缺失阈值精确边界与legacy归档，已有证据的fast优先收口�
   const plan = await previewBacklog({ inspectSession: idle });
   assert.ok(plan.auto_accept.some(item => item.task_id === "ready-priority"));
   assert.ok(!plan.archive.some(item => item.task_id === "ready-priority"));
+});
+
+test("所有客户端久置归档一致，未知会话不推断删除且支持恢复", async () => {
+  reset();
+  for (const agent of ["unknown", "claude", "kimi"]) for (const mode of ["stale", "strict", "cli", "blocked"]) {
+    const id = `${agent}-${mode}`;
+    create(id, mode === "strict" ? "strict" : "standard", agent);
+    fixture(id, { agent, status: mode === "blocked" ? "blocked" : "planned", ...(mode === "cli" ? { cliRuns: [{ status: "active" }] } : {}) });
+  }
+  const noProbe = async () => { throw new Error("非Codex不能探测"); };
+  const plan = await previewBacklog({ inspectSession: noProbe });
+  assert.equal(plan.archive_count, 3);
+  assert.equal(plan.archive_reasons.stale_inactive, 3);
+  assert.equal((await executeBacklog({ mode: "archive_stale", plan_id: plan.plan_id }, { inspectSession: noProbe })).succeeded, 3);
+  const restore = await previewBacklog({ inspectSession: noProbe });
+  assert.equal((await executeBacklog({ mode: "unarchive_auto", plan_id: restore.plan_id }, { inspectSession: noProbe })).succeeded, 3);
+  for (const task of loadTasks()) fixture(task.id);
+  await runReconciliation();
+  for (const task of loadTasks()) assert.equal(Boolean(task.archivedAt), task.id.endsWith("-stale"), task.id);
+});
+
+test("预览会话探测最多8个并发并复用同会话探测", async () => {
+  reset();
+  for (let i = 0; i < 20; i++) { create(`parallel-${i}`); fixture(`parallel-${i}`); }
+  let active = 0, peak = 0, calls = 0;
+  await previewBacklog({ inspectSession: async () => {
+    calls++; peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve, 2));
+    active--; return { busy: false };
+  } });
+  assert.equal(calls, 20); assert.equal(peak, 8);
 });

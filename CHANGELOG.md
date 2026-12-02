@@ -4,6 +4,11 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 对齐所有客户端 fast/standard/legacy 任务的七天久置归档，Codex 会话删除探测保持独立，存量预览按最多 8 个会话并发探测。
+- 任务查询默认排除归档并按 50 条分页，支持状态、归档、limit/offset 过滤及分页计数。
+- 工具详情默认保留 14 天且不超过 50 MB；增加可干跑的旧归档任务 tool.call 冷归档、校验与空间回收，保留核心事实及重放/幂等能力。
+- 补齐 grep、pgrep、scutil --proxy 的 L0 只读识别，继续拒绝执行参数、重定向、命令替换与未知写操作。
+
 - 方案 A：fast/standard 与 legacy 未收口任务可在会话缺失一小时或无活动七天后自动归档，保留状态、契约和证据，保护 strict 与活跃执行；存量工具支持先预览后归档和按标记批量取消归档。
 - fast 有 evidence 或 changedFiles 且无阻塞、失败时允许轻量收尾，不代填验收结果，不放宽 standard/strict 或显式验证计划。
 

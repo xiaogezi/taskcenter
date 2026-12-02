@@ -19,15 +19,27 @@ export async function previewBacklog({ inspectSession = inspectSessionStateAsync
   const archive = [], unarchive = all.filter(task => task.archivedAt && task.autoArchiveId);
   const sessions = new Map();
   const inspect = id => {
-    if (!sessions.has(id)) sessions.set(id, inspectSession(id));
+    if (!sessions.has(id)) sessions.set(id, Promise.resolve().then(() => inspectSession(id)));
     return sessions.get(id);
   };
+  const probeIds = [...new Set(tasks.filter(task => taskSessionAgent(task) === "codex" && !readyIds.has(task.id)
+    && task.workflowProfile !== "strict" && !maintenanceOwnsTask(task, maintenancePath)
+    && !task.cliRuns?.some(run => run.status === "active")
+    && (autoArchiveReason(task, { policy, now }) || autoArchiveReason(task, { policy, now, sessionMissing: true })
+      || ["planned", "in_progress"].includes(task.status) && now - Date.parse(task.updatedAt || task.createdAt) >= policy.ended_session_threshold_ms))
+    .map(task => task.sessionId))];
+  await Promise.all(Array.from({ length: Math.min(8, probeIds.length) }, async () => {
+    while (probeIds.length) {
+      const id = probeIds.shift();
+      try { await inspect(id); } catch { /* Report unknown sessions below. */ }
+    }
+  }));
   for (const task of tasks) {
-    if (readyIds.has(task.id) || task.workflowProfile === "strict" || taskSessionAgent(task) !== "codex" || maintenanceOwnsTask(task, maintenancePath)
+    if (readyIds.has(task.id) || task.workflowProfile === "strict" || maintenanceOwnsTask(task, maintenancePath)
       || task.cliRuns?.some(run => run.status === "active")) continue;
     if (!autoArchiveReason(task, { policy, now }) && !autoArchiveReason(task, { policy, now, sessionMissing: true })) continue;
     let sessionMissing = false, session;
-    try { session = await inspect(task.sessionId); }
+    try { if (taskSessionAgent(task) === "codex") session = await inspect(task.sessionId); }
     catch (error) { if (error.code !== "CODEX_SESSION_NOT_FOUND") { unknown.push(task.id); continue; } sessionMissing = true; }
     const reason = autoArchiveReason(task, { policy, now, sessionMissing, sessionBusy: session?.busy });
     if (reason) archive.push({ task_id: task.id, last_event_id: task.lastEventId, archive_reason: reason });
@@ -76,7 +88,7 @@ export async function executeBacklog({ plan_id, mode = "accept_ready" }, options
         let event;
         if (mode === "archive_stale") {
           let sessionMissing = false, session;
-          try { session = await (options.inspectSession || inspectSessionStateAsync)(task.sessionId); }
+          try { if (taskSessionAgent(task) === "codex") session = await (options.inspectSession || inspectSessionStateAsync)(task.sessionId); }
           catch (error) { if (error.code !== "CODEX_SESSION_NOT_FOUND") throw error; sessionMissing = true; }
           const fresh = loadTasks().find(value => value.id === task.id);
           const reason = autoArchiveReason(fresh || {}, { policy, now: options.now || Date.now(), sessionMissing, sessionBusy: session?.busy,

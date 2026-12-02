@@ -367,3 +367,24 @@ node scripts/task-backlog.mjs --archive-stale --execute --plan /tmp/taskcenter-a
 node scripts/task-backlog.mjs --dry-run --plan /tmp/taskcenter-unarchive-plan.json
 node scripts/task-backlog.mjs --unarchive-auto --execute --plan /tmp/taskcenter-unarchive-plan.json
 ```
+
+### 阶段一维护：多客户端、分页与工具事件冷归档
+
+`stale_inactive` 适用于所有客户端的 fast/standard/legacy 任务：默认七天未更新，排除 strict、blocked、有 blocker、活跃 CLI 和存活维护进程。仅 Codex 可根据已确认的会话文件缺失触发 `session_deleted`；未知客户端不据此推断删除。`/task-backlog` 的 Codex 探测最多并发 8，同次预览复用会话结果；既有 `archive_stale` / `unarchive_auto` 命令保留状态、契约和证据。
+
+`taskcenter_task_query` 默认 `limit=50`、`offset=0`、`include_archived=false`，支持 `status` 精确过滤，limit 上限 200。返回保留 `tasks`，新增 `total`、`returned`、`has_more`；以 `offset + returned` 继续读取。显式 `task_id` 可查已归档任务，仍与 session/status 过滤求交。`view=summary` 裁剪历史与证据；full 保留原字段。
+
+工具详情默认 `TOOL_RETENTION_MS=1209600000`（14 天）、`TOOL_RETENTION_BYTES=52428800`（50 MB），均支持非负整数环境变量覆盖。常规详情清理不删除事件身份。旧工具流水采用显式维护命令：
+
+```sh
+node scripts/task-event-retention.mjs --archive-tool-calls --dry-run
+node scripts/task-event-retention.mjs --archive-tool-calls
+# 自定义已归档静默天数（默认30天）；零天仅在明确需要时使用
+node scripts/task-event-retention.mjs --archive-tool-calls --days 60 --dry-run
+# 可选完整文件回收；应安排无其他写入的维护窗口，大库可能持有较长写锁
+node scripts/task-event-retention.mjs --archive-tool-calls --vacuum
+```
+
+仅删除归档时间早于截止点的任务的 SQLite `tool.call` 行和关联详情，核心事件不删、ledger 聚合计数不改。先生成 `data/archives/tool-calls-*.jsonl.gz`，逐批回读并核对 SHA-256 与总行数、fsync 后设为只读，再在同一事务中保留精简幂等身份并删除热记录，执行 incremental_vacuum。每行含 `seq`、`event` 及仍存在的 `detail`；gzip 为标准可读的多 member 文件。原始 append-only 日志继续作为完整重放依据；不能单独删除日志、冷文件或 SQLite 幂等身份。未提交的中断可能留下未被引用的只读冷文件，重试重新筛选，不删除核心事实。默认模式只清理工具详情；`--dry-run` 不执行删除或 VACUUM。输出候选/删除行数、核心事件数、冷文件和 SQLite 前后字节数。
+
+L0 支持纯搜索 `rg`/`grep`、进程查询 `pgrep`、macOS `scutil --proxy`（包括可信 RTK 包装），仍校验安装身份；Homebrew 全局 Codex 附带 rg 仅支持固定 arm64 安装路径并核对 OpenAI 签名，禁止 `rg --pre`/`--hostname-bin`、`scutil --set`、命令替换、重定向及未知复合写命令。

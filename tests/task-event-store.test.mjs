@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { TaskEventStore, durableTouch, journalEvent, storePaths } from "../scripts/task-event-store.mjs";
 import { migrateTaskEvents, recoverLegacyJournal } from "../scripts/task-event-migration.mjs";
 import { eventFingerprint } from "../scripts/task-event-identity.mjs";
-import { spawn } from "node:child_process";
+import { gunzipSync } from "node:zlib";
+import { spawnSync, spawn } from "node:child_process";
 
 const now = Date.now();
 const event = (id, type = "tool.call", at = now) => ({ event_id: id, task_id: "task", type, goal: "", plan: [],
@@ -190,4 +191,55 @@ test("ledger retries remain exact after detail expiry and ID cache expiry", asyn
   recordTaskEvent(update);
   writeFileSync(process.env.TASKCENTER_TASK_LEDGER_PATH, beforeProjection);
   assert.throws(() => recordTaskEvent(update), /任务投影落后/);
+  // Restore the persisted projection before exercising cold retry identities.
+  writeFileSync(process.env.TASKCENTER_TASK_LEDGER_PATH, beforeProjection);
+  recordTaskEvent({ ...owner, type: "task.report", task_id: "task", event_id: "cold-ready", status: "done_claimed", evidence: ["test:cold-archive"] });
+  recordTaskEvent({ ...owner, type: "task.report", task_id: "task", event_id: "cold-archived", archived_at: new Date(Date.now() - 40 * 86400000).toISOString() });
+  const coldStore = new TaskEventStore(source);
+  try {
+    const tasks = JSON.parse(readFileSync(process.env.TASKCENTER_TASK_LEDGER_PATH, "utf8"));
+    assert.equal(coldStore.archiveToolCalls({ tasks, dryRun: false }).deleted, 1);
+  } finally { coldStore.close(); }
+  writeFileSync(process.env.TASKCENTER_TASK_EVENT_IDS_PATH, "[]");
+  assert.equal(recordTaskEvent(tool).idempotent, true);
+  assert.throws(() => recordTaskEvent({ ...tool, tool_use_id: "conflicting-cold" }), /不同事件/);
+
+});
+
+test("cold archive dry-run/execution keeps core facts, replay, counts and identities", t => {
+  const old = now - 40 * 86400000;
+  const input = [event("create", "task.create", old), ...Array.from({ length: 600 }, (_, n) => event(`cold-${n}`, "tool.call", old)),
+    event("contract", "task.update", old), event("verify", "verification.reported", old), event("review", "review.reported", old),
+    event("accept", "acceptance.recorded", old), event("reconcile", "task.execution_reconciled", old),
+    { ...event("active", "tool.call", old), task_id: "active" }, { ...event("recent", "tool.call", old), task_id: "recent" }];
+  const source = fixture(t, input), dir = join(source, "..");
+  migrateTaskEvents(source);
+  const ledger = join(dir, "ledger.json"), tasks = [{ id: "task", archivedAt: new Date(old).toISOString(), toolCalls: 600 },
+    { id: "active", toolCalls: 1 }, { id: "recent", archivedAt: new Date(now - 29 * 86400000).toISOString(), toolCalls: 1 }];
+  writeFileSync(ledger, JSON.stringify(tasks));
+  const env = { ...process.env, TASKCENTER_TASK_EVENTS_PATH: source, TASKCENTER_TASK_LEDGER_PATH: ledger };
+  const dry = spawnSync(process.execPath, ["scripts/task-event-retention.mjs", "--archive-tool-calls", "--dry-run"], { env, encoding: "utf8" });
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.equal(JSON.parse(dry.stdout).candidates, 600);
+  const applied = spawnSync(process.execPath, ["scripts/task-event-retention.mjs", "--archive-tool-calls", "--vacuum"], { env, encoding: "utf8" });
+  assert.equal(applied.status, 0, applied.stderr);
+  const result = JSON.parse(applied.stdout);
+  assert.equal(result.deleted, 600); assert.equal(result.core_events, 6);
+  const rows = gunzipSync(readFileSync(result.archive)).toString("utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(rows.length, 600);
+  assert.ok(rows.every(row => row.event.type === "tool.call" && row.event.task_id === "task"));
+  assert.equal(statSync(result.archive).mode & 0o222, 0);
+  assert.deepEqual(JSON.parse(readFileSync(ledger, "utf8")), tasks);
+  const store = new TaskEventStore(source);
+  try {
+    assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type='tool.call'").get().n, 2);
+    assert.equal(store.find("cold-0").storage_fingerprint, eventFingerprint(input[1]));
+    assert.deepEqual([...store.events()].map(event => event.event_id), input.map(event => event.event_id));
+    assert.equal([...store.events({ type: "verification.reported" })].length, 1);
+    assert.equal(store.archiveToolCalls({ tasks, now, dryRun: false }).deleted, 0);
+    store.append([event("after-cold", "task.update")]);
+    assert.ok(store.db.prepare("SELECT seq FROM events WHERE event_id='after-cold'").get().seq > 600);
+    assert.equal(store.projectionBehind("cold-1", "after-cold"), false);
+    assert.equal(store.db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  } finally { store.close(); }
 });

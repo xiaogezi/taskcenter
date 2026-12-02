@@ -1,11 +1,17 @@
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { dirname } from "node:path";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { dirname, join } from "node:path";
 import { eventFingerprint } from "./task-event-identity.mjs";
 
-export const TOOL_RETENTION_MS = 30 * 86400000;
-export const TOOL_RETENTION_BYTES = 200 * 1024 * 1024;
+function retentionSetting(name, fallback) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`INVALID_${name}`);
+  return value;
+}
+export const TOOL_RETENTION_MS = retentionSetting("TOOL_RETENTION_MS", 14 * 86400000);
+export const TOOL_RETENTION_BYTES = retentionSetting("TOOL_RETENTION_BYTES", 50 * 1024 * 1024);
 export const storePaths = source => ({ database: `${source}.sqlite`, marker: `${source}.storage.json`, migration: `${source}.migration.json` });
 
 // Keep every nonempty fact (including unexpected task mutations), timestamps and replay digest.
@@ -74,13 +80,17 @@ export class TaskEventStore {
       CREATE INDEX IF NOT EXISTS events_type ON events(type,seq);
       CREATE INDEX IF NOT EXISTS events_switch ON events(is_switch,seq);
       CREATE INDEX IF NOT EXISTS events_time ON events(recorded_at,seq);
+      CREATE TABLE IF NOT EXISTS cold_tool_ids (event_id TEXT NOT NULL, task_id TEXT NOT NULL, seq INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL, archive TEXT NOT NULL, PRIMARY KEY(event_id,task_id,seq));
+      CREATE INDEX IF NOT EXISTS cold_tool_seq ON cold_tool_ids(seq);
+      CREATE INDEX IF NOT EXISTS cold_tool_task ON cold_tool_ids(task_id);
       CREATE TABLE IF NOT EXISTS tool_details (seq INTEGER PRIMARY KEY REFERENCES events(seq), recorded_at TEXT NOT NULL, bytes INTEGER NOT NULL, payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS details_time ON tool_details(recorded_at,seq);
       CREATE TABLE IF NOT EXISTS detail_totals (id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER NOT NULL);
       INSERT OR IGNORE INTO detail_totals VALUES(1,0);
       CREATE TRIGGER IF NOT EXISTS detail_added AFTER INSERT ON tool_details BEGIN UPDATE detail_totals SET bytes=bytes+new.bytes WHERE id=1; END;
       CREATE TRIGGER IF NOT EXISTS detail_removed AFTER DELETE ON tool_details BEGIN UPDATE detail_totals SET bytes=bytes-old.bytes WHERE id=1; END;`);
-    this.insert = this.db.prepare("INSERT INTO events(event_id,task_id,type,recorded_at,is_switch,payload) VALUES(?,?,?,?,?,?)");
+    this.insert = this.db.prepare("INSERT INTO events(seq,event_id,task_id,type,recorded_at,is_switch,payload) VALUES(?,?,?,?,?,?,?)");
   }
   meta(key) { return this.db.prepare("SELECT value FROM metadata WHERE key=?").get(key)?.value; }
   setMeta(key, value) { this.db.prepare("INSERT OR REPLACE INTO metadata VALUES(?,?)").run(key, String(value)); }
@@ -121,7 +131,8 @@ export class TaskEventStore {
   add(event, detail = event) {
     const timestamp = Date.parse(event.recorded_at || event.recordedAt || event.created_at || event.createdAt || "");
     const at = new Date(Number.isFinite(timestamp) ? timestamp : 0).toISOString();
-    const row = this.insert.run(event.event_id || "", event.task_id || "", event.type || "", at,
+    const sequence = this.db.prepare("SELECT MAX(value) AS n FROM (SELECT MAX(seq) AS value FROM events UNION ALL SELECT MAX(seq) FROM cold_tool_ids)").get().n || 0;
+    const row = this.insert.run(sequence + 1, event.event_id || "", event.task_id || "", event.type || "", at,
       event.previous_task_id && event.session_switch_id ? 1 : 0, JSON.stringify(journalEvent(event)));
     if (event.type === "tool.call" && !detail.storage_fingerprint) {
       const payload = JSON.stringify(detail);
@@ -146,7 +157,7 @@ export class TaskEventStore {
       }
       const reset = this.meta("identity") !== identity(this.source) || info.size < currentOffset
         || !this.prefixMatches(currentOffset);
-      if (reset) this.db.exec("DELETE FROM tool_details; DELETE FROM events; DELETE FROM source_blocks;");
+      if (reset) this.db.exec("DELETE FROM tool_details; DELETE FROM events; DELETE FROM source_blocks; DELETE FROM cold_tool_ids;");
       let endOffset = reset ? 0 : currentOffset;
       for (const item of journalLines(this.source, endOffset, info.size)) {
         if (item.line.length) this.add(JSON.parse(item.line.toString("utf8")));
@@ -189,12 +200,26 @@ export class TaskEventStore {
   find(eventId, taskId = "") {
     this.sync();
     const row = this.db.prepare("SELECT seq,payload FROM events WHERE event_id=? OR (?<>'' AND task_id=? AND type='task.create') ORDER BY seq DESC LIMIT 1").get(eventId, taskId, taskId);
-    if (!row) return null;
+    if (!row) {
+      const cold = this.db.prepare("SELECT * FROM cold_tool_ids WHERE event_id=? ORDER BY seq DESC LIMIT 1").get(eventId);
+      return cold ? { event_id: cold.event_id, task_id: cold.task_id, type: "tool.call", storage_fingerprint: cold.fingerprint } : null;
+    }
     const detail = this.db.prepare("SELECT payload FROM tool_details WHERE seq=?").get(row.seq);
     return detail ? JSON.parse(detail.payload) : JSON.parse(row.payload);
   }
   *events({ taskId, type, switches = false, since } = {}) {
     this.sync();
+    // The append-only source remains the complete replay authority, including cold calls.
+    if ((!type || type === "tool.call") && !switches && this.db.prepare(
+      `SELECT 1 FROM cold_tool_ids${taskId !== undefined ? " WHERE task_id=?" : ""} LIMIT 1`).get(...(taskId !== undefined ? [taskId] : []))) {
+      for (const { line } of journalLines(this.source)) {
+        if (!line.length) continue;
+        const event = JSON.parse(line.toString("utf8"));
+        if ((taskId === undefined || event.task_id === taskId) && (!type || event.type === type)
+          && (!since || (event.recorded_at || event.created_at) >= since)) yield event;
+      }
+      return;
+    }
     const where = [], args = [];
     if (taskId !== undefined) { where.push("task_id=?"); args.push(taskId); }
     if (type) { where.push("type=?"); args.push(type); }
@@ -207,7 +232,8 @@ export class TaskEventStore {
     return this.db.prepare("SELECT COALESCE(d.payload,e.payload) AS payload FROM events e LEFT JOIN tool_details d ON d.seq=e.seq WHERE e.task_id=? ORDER BY e.seq DESC LIMIT ?").all(taskId, limit).reverse().map(row => JSON.parse(row.payload));
   }
   projectionBehind(eventId, projectedEventId) {
-    const sequence = id => this.db.prepare("SELECT seq FROM events WHERE event_id=? ORDER BY seq DESC LIMIT 1").get(id)?.seq;
+    const sequence = id => this.db.prepare("SELECT seq FROM events WHERE event_id=? ORDER BY seq DESC LIMIT 1").get(id)?.seq
+      ?? this.db.prepare("SELECT seq FROM cold_tool_ids WHERE event_id=? ORDER BY seq DESC LIMIT 1").get(id)?.seq;
     const persisted = sequence(eventId), projected = sequence(projectedEventId || "");
     return persisted !== undefined && (projected === undefined || persisted > projected);
   }
@@ -233,6 +259,83 @@ export class TaskEventStore {
       }
     }
     return { deleted, detail_bytes: bytes, max_bytes: maxBytes, retention_days: retentionMs / 86400000 };
+  }
+  archiveToolCalls({ tasks, now = Date.now(), days = 30, dryRun = true, archiveDir = join(dirname(this.source), "archives") } = {}) {
+    if (!Number.isFinite(days) || days < 0) throw new Error("INVALID_ARCHIVE_DAYS");
+    this.sync();
+    this.db.exec("BEGIN IMMEDIATE");
+    let archive;
+    try {
+      this.db.exec("CREATE TEMP TABLE IF NOT EXISTS archive_tasks (id TEXT PRIMARY KEY); DELETE FROM archive_tasks;");
+      const select = this.db.prepare("INSERT OR IGNORE INTO archive_tasks VALUES(?)");
+      // Reload projections under the writer lock; skip projections not caught up to durable facts.
+      for (const task of typeof tasks === "function" ? tasks() : tasks) {
+        if (!task.archivedAt || !(Date.parse(task.archivedAt) < now - days * 86400000)) continue;
+        const latest = this.db.prepare("SELECT event_id FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 1").get(task.id);
+        if (task.lastEventId && latest?.event_id !== task.lastEventId) continue;
+        select.run(task.id);
+      }
+      const predicate = "type='tool.call' AND task_id IN (SELECT id FROM archive_tasks)";
+      const candidates = Number(this.db.prepare(`SELECT COUNT(*) AS n FROM events WHERE ${predicate}`).get().n);
+      const coreBefore = Number(this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type<>'tool.call'").get().n);
+      if (dryRun || !candidates) {
+        this.db.exec("COMMIT");
+        return { dry_run: dryRun, candidates, deleted: 0, core_events: coreBefore };
+      }
+      mkdirSync(archiveDir, { recursive: true });
+      archive = join(archiveDir, `tool-calls-${new Date(now).toISOString().replaceAll(":", "-")}-${randomUUID()}.jsonl.gz`);
+      const fd = openSync(archive, "wx+", 0o600), members = [];
+      let count = 0, position = 0, batch = [];
+      const flush = () => {
+        if (!batch.length) return;
+        const plain = Buffer.from(batch.join("")), compressed = gzipSync(plain);
+        let written = 0;
+        while (written < compressed.length) written += writeSync(fd, compressed, written, compressed.length - written);
+        members.push({ position, bytes: compressed.length, hash: createHash("sha256").update(plain).digest("hex"), lines: batch.length });
+        position += compressed.length; batch = [];
+      };
+      try {
+        for (const row of this.db.prepare(`SELECT e.seq,e.payload,d.payload AS detail FROM events e LEFT JOIN tool_details d ON d.seq=e.seq WHERE e.${predicate} ORDER BY e.seq`).iterate()) {
+          batch.push(JSON.stringify({ seq: row.seq, event: JSON.parse(row.payload), ...(row.detail ? { detail: JSON.parse(row.detail) } : {}) }) + "\n");
+          count++;
+          if (batch.length >= 256) flush();
+        }
+        flush(); fsyncSync(fd);
+        let verified = 0;
+        for (const member of members) {
+          const compressed = Buffer.alloc(member.bytes);
+          let read = 0;
+          while (read < member.bytes) {
+            const n = readSync(fd, compressed, read, member.bytes - read, member.position + read);
+            if (!n) throw new Error("COLD_ARCHIVE_INCOMPLETE");
+            read += n;
+          }
+          const plain = gunzipSync(compressed);
+          if (createHash("sha256").update(plain).digest("hex") !== member.hash) throw new Error("COLD_ARCHIVE_HASH_MISMATCH");
+          verified += plain.toString("utf8").trimEnd().split("\n").length;
+        }
+        if (verified !== candidates || count !== candidates) throw new Error("COLD_ARCHIVE_COUNT_MISMATCH");
+      } finally { closeSync(fd); }
+      chmodSync(archive, 0o444);
+      if (process.platform !== "win32") {
+        const directory = openSync(archiveDir, "r");
+        try { fsyncSync(directory); } finally { closeSync(directory); }
+      }
+      const identity = this.db.prepare("INSERT OR REPLACE INTO cold_tool_ids VALUES(?,?,?,?,?)");
+      for (const row of this.db.prepare(`SELECT seq,event_id,task_id,payload FROM events WHERE ${predicate}`).iterate()) {
+        const event = JSON.parse(row.payload);
+        identity.run(row.event_id, row.task_id, row.seq, event.storage_fingerprint || eventFingerprint(event), archive);
+      }
+      this.db.exec(`DELETE FROM tool_details WHERE seq IN (SELECT seq FROM events WHERE ${predicate}); DELETE FROM events WHERE ${predicate};`);
+      const coreAfter = Number(this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE type<>'tool.call'").get().n);
+      if (coreBefore !== coreAfter) throw new Error("COLD_ARCHIVE_CORE_CHANGED");
+      this.db.exec("COMMIT");
+      this.db.exec("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(PASSIVE)");
+      return { dry_run: false, candidates, deleted: count, core_events: coreAfter, archive };
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   close() { this.db.close(); }
 }
