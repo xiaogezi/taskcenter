@@ -364,7 +364,7 @@ test("L0 路径探测跨客户端放行，但不能借 command 包装执行", as
     for (const cmd of ["command touch sentinel", "command -p touch sentinel", "command -v kimi && touch sentinel", "which kimi > result", "which $(touch sentinel)", "which --bad kimi", "type -f x", "command", "which", "node --version -e 'process.exit()'", "claude --version -p hello", "kimi --version --prompt hello", "kimi -v", "node --version > result", "claude --version && touch sentinel"]) {
       const result = await runHook("pre-tool-use", agent, { session_id, cwd: "/work", tool_name: "Bash", tool_input: { command: cmd } });
       assert.equal(result.code, 2, `${agent}: ${cmd}`);
-      assert.match(result.stderr, /L0_COMMAND_NOT_RECOGNIZED/);
+      assert.match(result.stderr, /L0_COMMAND_(?:NOT_RECOGNIZED|FORM_UNSUPPORTED)/);
     }
   }
 });
@@ -1261,6 +1261,7 @@ test("scheduled_readonly 仅绕过 active task 并限制为 inStory 精确只读
   await writeFile(reportPath, initialReport);
 
   const blockedCases = [
+    { tool_name: "exec_command", tool_input: { cmd: "/usr/sbin/scutil --proxy" } },
     { tool_name: "exec_command", tool_input: { cmd: "pwd", shell: "/tmp/custom-shell" } },
     { tool_name: "exec_command", tool_input: { cmd: "git ls-files", shell: "/bin/sh" } },
     { tool_name: "Bash", tool_input: { command: "pwd", shell: "/tmp/custom-shell" } },
@@ -2039,6 +2040,16 @@ test("ordinary hooks use only one current-session preparation; no all-session fe
   assert.equal(denied.code, 2);
   assert.match(denied.stderr, /L0_COMMAND_NOT_RECOGNIZED/);
   assert.ok(!calls.includes("/session-status") && !calls.includes("/tasks"));
+  for (const [input, reason] of [
+    [{ cmd: "pwd", shell: "/bin/sh" }, "L0_CUSTOM_SHELL"],
+    [{ cmd: "pwd", workdir: tempDir }, "L0_WORKDIR_NOT_VERIFIED"],
+    [{ cmd: "pwd > private-probe-path" }, "L0_COMMAND_FORM_UNSUPPORTED"],
+  ]) {
+    const result = await runHook("pre-tool-use", "codex", { ...payload, tool_input: input }, [], url);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, new RegExp(reason));
+    assert.doesNotMatch(result.stderr, /private-probe-path/);
+  }
 });
 
 test("慢控制面在宿主10秒内拒绝并上报专用超时分类，不泄露查询参数", async context => {
@@ -2135,6 +2146,12 @@ test("L0 快速通道不等待控制服务且不绕过定时会话与危险操�
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /L0 确定性只读检查放行.*快速放行/);
   }
+  const proxyQuery = "/usr/sbin/scutil --proxy";
+  if (process.platform === "darwin" && existsSync("/usr/sbin/scutil")) {
+    const result = await runHook("pre-tool-use", "codex", event(proxyQuery), [], url, env);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /快速放行/);
+  }
   const nested = join(tempDir, "fast-path-nested");
   // Use an existing directory within the registered root; a symlink escaping
   // the root must not qualify even if its spelling starts with the root path.
@@ -2166,8 +2183,12 @@ test("L0 快速通道不等待控制服务且不绕过定时会话与危险操�
   const symlinkEscape = await runHook("pre-tool-use", "codex", { session_id: linkedSession, cwd: tempDir, tool_name: "exec_command", tool_input: { cmd: "pwd", workdir: linkPath } }, [], url, env);
   assert.equal(symlinkEscape.code, 2);
   assert.doesNotMatch(symlinkEscape.stdout, /快速放行/);
-  const write = await runHook("pre-tool-use", "codex", event("touch sentinel"), [], url, env);
-  assert.equal(write.code, 2);
+  for (const cmd of ["touch sentinel", "/usr/sbin/scutil --proxy unexpected", "scutil --proxy",
+    ...(process.platform !== "darwin" ? [proxyQuery] : [])]) {
+    const denied = await runHook("pre-tool-use", "codex", event(cmd), [], url, env);
+    assert.equal(denied.code, 2);
+    assert.doesNotMatch(denied.stdout, /快速放行/);
+  }
   registry[sessionId].scheduledReadonly = { profile: "scheduled_readonly" };
   await writeFile(registryPath, JSON.stringify(registry));
   const scheduled = await runHook("pre-tool-use", "codex", event("pwd"), [], url, env);

@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 普通会话的 L0 只读门禁支持读取 macOS 系统代理摘要；未命中时区分工具、shell、命令形式与执行目录，保留定时巡检和写入门禁。
+
 - 修复任务切换到 worktree 后 Jev explore 因宿主保留启动目录而被误拒绝的问题；仅在本机会话元数据确认同一身份和启动目录后兼容，保留指纹与执行边界校验，并明确报告探索入口前提失败。
 
 - 恢复 Jev explore 对已审核文件租约依赖的指纹匹配；依赖漂移时明确报告失配文件与复核路径，安装验证不再静默跳过指纹失配。
