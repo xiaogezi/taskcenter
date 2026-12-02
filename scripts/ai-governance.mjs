@@ -3,10 +3,15 @@ import { createReadStream, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { hasSuspectedSecret } from "./jev-advisor.mjs";
 import { runClaudeInference, parseInferenceJson } from "./claude-inference.mjs";
 import { computeCompletionReadiness } from "./completion-state.mjs";
 import { classifyGateDenial, evaluateGateDenials } from "./governance-metrics.mjs";
+
+export function hasSuspectedSecret(event) {
+  const text = typeof event === "string" ? event : JSON.stringify(event);
+  return /\b(?:api[_-]?key|authorization|token|secret|password)\s*[:=]\s*\S{12,}/i.test(text)
+    || /\b(?:sk|apikey)_[A-Za-z0-9_-]{16,}\b/i.test(text);
+}
 
 const kinds = { evidence: "完成证据分析", blockers: "失败与阻塞复盘" };
 const promptVersion = "governance-v2";
@@ -16,12 +21,6 @@ export class AiGovernanceError extends Error {
 const clean = value => String(value ?? "").slice(0, 2000);
 const containsSecret = value => hasSuspectedSecret(value) || /\b(?:sk-|Bearer\s+)[A-Za-z0-9_-]{12,}|-----BEGIN.*PRIVATE KEY|https?:\/\/[^\s/]+:[^\s/]+@/i.test(JSON.stringify(value));
 const redactPaths = text => text.replace(/(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)[^\s"']+/g, "[local-path]");
-
-export function validateWorkIntent(value = "") {
-  if (typeof value !== "string" || value.length > 2000) throw new AiGovernanceError(400, "处理目标须为不超过 2000 字的文本。");
-  if (containsSecret(value)) throw new AiGovernanceError(400, "处理目标疑似包含凭据，请移除后提交。", "AI_SUSPECTED_SECRET");
-  return redactPaths(value.trim());
-}
 
 export function governanceSnapshot(task, kind) {
   if (!task || !Object.hasOwn(kinds, kind)) throw new AiGovernanceError(400, "请选择有效任务和分析类型。");
@@ -178,7 +177,7 @@ export async function readActivityPage({ path, jevPath, reconciliationPath, para
   let boundary;
   try { boundary = before ? JSON.parse(Buffer.from(before, "base64url").toString()) : null; } catch { throw new AiGovernanceError(400, "行为游标无效。"); }
   if (boundary && (!Array.isArray(boundary) || boundary.length !== 2 || boundary.some(item => typeof item !== "string"))) throw new AiGovernanceError(400, "行为游标无效。");
-  const files = [[path, "governance"], [`${jevPath}.1`, "jev"], [jevPath, "jev"], [reconciliationPath, "reconciliation"]]
+  const files = [[path, "governance"], [`${jevPath}.1`, "jev"], [jevPath, "jev"], [`${reconciliationPath}.2`, "reconciliation"], [`${reconciliationPath}.1`, "reconciliation"], [reconciliationPath, "reconciliation"]]
     .filter(([file, origin]) => file && (!source || source === origin || origin === "governance"));
   const query = { source, taskId, boundary, limit };
   return { logs: await activityLogPage(files, query), query };

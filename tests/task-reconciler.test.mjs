@@ -11,6 +11,7 @@ const envPaths = {
   TASKCENTER_TASK_EVENTS_PATH: join(tempDir, "task-events.jsonl"),
   TASKCENTER_TASK_LEDGER_PATH: join(tempDir, "task-ledger.json"),
   TASKCENTER_TASK_EVENT_IDS_PATH: join(tempDir, "task-event-ids.json"),
+  TASKCENTER_TASK_RECONCILE_STATE_PATH: join(tempDir, "task-reconcile.jsonl.state.json"),
   TASKCENTER_TASK_RECONCILE_PATH: join(tempDir, "task-reconcile.jsonl"),
   TASKCENTER_TASK_REUSE_DECISIONS_PATH: join(tempDir, "task-reuse-decisions.jsonl"),
   TASKCENTER_SESSION_REGISTRY_PATH: join(tempDir, "session-registry.json"),
@@ -170,6 +171,7 @@ test("缺失会话静默不足一小时的终态与待补证任务保持可见�
 });
 
 test("最近对账从尾部跨块读取，跳过损坏与超大行并保留UTF-8", async () => {
+  await resetLedger();
   const record = { type: "reconciliation.run", observedAt: "latest", text: "中文".repeat(40_000) };
   const path = envPaths.TASKCENTER_TASK_RECONCILE_PATH;
   await writeFile(path, `${JSON.stringify(record)}\n${"x".repeat(2 * 1024 * 1024 + 100)}\n{broken\n${JSON.stringify({ type: "other" })}\n`);
@@ -393,4 +395,23 @@ test("重复写入故障只提示一次，后续成功清除故障", async () =>
   assert.equal((await runReconciliation(options)).actions[0].status, "succeeded");
   assert.deepEqual(lastReconciliation().failures, []);
   assert.notEqual(loadTasks()[0].acceptanceStatus, "accepted");
+});
+
+
+test("对账20MiB轮转后快照保留去重键，日志不再重复数组", async () => {
+  await resetLedger();
+  recordTaskEvent({ type: "task.create", task_id: "snapshot", session_id: "snapshot-owner", goal: "核对" });
+  recordTaskEvent({ type: "task.report", task_id: "snapshot", session_id: "snapshot-owner", status: "done_claimed", evidence: ["test:snapshot"] });
+  const options = { availableSessionIds: ["snapshot-owner"], inspectSession: () => ({ busy: false }) };
+  await writeFile(envPaths.TASKCENTER_TASK_RECONCILE_PATH, " ".repeat(20 * 1024 * 1024));
+  const first = await runReconciliation(options);
+  assert.ok(first.notifications.length);
+  const snapshot = JSON.parse(await readFile(envPaths.TASKCENTER_TASK_RECONCILE_STATE_PATH, "utf8"));
+  assert.ok(snapshot.noticeKeys.length);
+  assert.deepEqual(lastReconciliation(), snapshot);
+  const log = await readFile(envPaths.TASKCENTER_TASK_RECONCILE_PATH, "utf8");
+  assert.equal(log.includes('"noticeKeys"'), false);
+  assert.ok((await readFile(`${envPaths.TASKCENTER_TASK_RECONCILE_PATH}.1`)).length >= 20 * 1024 * 1024);
+  assert.deepEqual((await runReconciliation(options)).notifications, []);
+  assert.deepEqual(lastReconciliation().noticeKeys, snapshot.noticeKeys);
 });

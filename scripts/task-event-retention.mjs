@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { statSync, readFileSync } from "node:fs";
-import { eventStore } from "./task-event-store.mjs";
+import { eventStore, TOOL_ARCHIVE_DAYS } from "./task-event-store.mjs";
 
 const args = process.argv.slice(2);
 const allowed = new Set(["--archive-tool-calls", "--dry-run", "--vacuum", "--days"]);
@@ -22,7 +22,7 @@ if (store) {
     const dryRun = args.includes("--dry-run");
     const result = cold ? store.archiveToolCalls({
       tasks: () => JSON.parse(readFileSync(resolve(process.env.TASKCENTER_TASK_LEDGER_PATH || "data/task-ledger.json"), "utf8")),
-      days: args.includes("--days") ? Number(args[args.indexOf("--days") + 1]) : 30, dryRun,
+      days: args.includes("--days") ? Number(args[args.indexOf("--days") + 1]) : TOOL_ARCHIVE_DAYS, dryRun,
     }) : dryRun ? { dry_run: true } : store.retain();
     if (!dryRun && args.includes("--vacuum")) store.db.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");
     console.log(JSON.stringify({ event: cold ? "task_tool_cold_archive" : "task_tool_retention", ...result,

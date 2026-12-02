@@ -1,3 +1,4 @@
+import { appendRotatingAudit } from "./rotating-audit.mjs";
 import { eventFingerprint, idempotentEventFields } from "./task-event-identity.mjs";
 import { eventStore } from "./task-event-store.mjs";
 import { autoAcceptanceEvent, readAcceptancePolicy } from "./acceptance-policy.mjs";
@@ -411,13 +412,13 @@ export function reconcileTasks(availableSessionIds) {
     : task);
   persistTasks(nextTasks);
   mkdirSync(dirname(taskReconcilePath), { recursive: true });
-  appendFileSync(taskReconcilePath, `${JSON.stringify({
+  appendRotatingAudit(taskReconcilePath, {
     type: "task.reconcile",
     detachedAt: now,
     reason: "任务 session_id 不在当前可用 Codex 会话源中：收口运行并保留任务（不自动移除）",
     availableSessionCount: available.size,
     tasks: stale.map((task) => ({ id: task.id, sessionId: task.sessionId, title: task.title })),
-  })}\n`, { mode: 0o600 });
+  }, 20 * 1024 * 1024);
   return stale;
 }
 

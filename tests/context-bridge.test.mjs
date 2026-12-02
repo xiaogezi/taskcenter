@@ -3,9 +3,12 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 
-import { parseContextToolResult, resolveContextCommand, syncContextCompletionFromUi, syncContextEvent } from "../scripts/context-bridge.mjs";
+const auditDirectory = await mkdtemp(join(tmpdir(), "context-bridge-tests-"));
+process.env.TASKCENTER_CONTEXT_AUDIT_PATH = join(auditDirectory, "audit.jsonl");
+after(() => rm(auditDirectory, { recursive: true, force: true }));
+const { parseContextToolResult, resolveContextCommand, syncContextCompletionFromUi, syncContextEvent } = await import("../scripts/context-bridge.mjs");
 
 function bridgeOptions(calls, savedMaps, initialMap = {}) {
   return {
@@ -523,4 +526,20 @@ test("TaskCenter completionClaim 未允许时页面同步在授权前拒绝", as
     callTool: async () => { throw new Error("不应调用 Context"); },
     issueAttestation: async () => { throw new Error("不应签发授权"); },
   }), /完成门禁未满足/);
+});
+
+
+test("Context 审计达到10MiB轮转且保留两份历史", async () => {
+  const path = process.env.TASKCENTER_CONTEXT_AUDIT_PATH;
+  for (let i = 0; i < 3; i++) {
+    await writeFile(path, " ".repeat(10 * 1024 * 1024));
+    const result = await syncContextEvent({ type: "task.create", event_id: `rotate-${i}` },
+      { id: "rotate-task", contextTaskId: "context-rotate", workspace: "/work" },
+      { loadMap: () => ({}), saveMap: () => {} });
+    assert.equal(result.status, "synced");
+  }
+  assert.equal((await stat(`${path}.1`)).size, 10 * 1024 * 1024);
+  assert.equal((await stat(`${path}.2`)).size, 10 * 1024 * 1024);
+  await assert.rejects(stat(`${path}.3`), { code: "ENOENT" });
+  assert.equal(JSON.parse(await readFile(path, "utf8")).eventId, "rotate-2");
 });

@@ -23,7 +23,6 @@ const specs = [
   { name: "metrics-worker", command: process.execPath, args: ["--expose-gc", "--max-old-space-size=128", "scripts/metrics-worker.mjs"] },
   { name: "event-retention", command: process.execPath, args: ["scripts/task-event-retention.mjs"], optional: true },
   { name: "control-server", command: process.execPath, args: ["--max-old-space-size=128", "scripts/control-server.mjs"] },
-  { name: "ai-observer", command: process.execPath, args: ["--max-old-space-size=128", "scripts/ai-observer.mjs"], optional: true },
   { name: "web", command: web.command, args: web.args, env: web.env },
 ];
 const children = new Map();

@@ -76,3 +76,6 @@ next-env.d.ts
 
 # 并发 Agent 活动目录（部署门禁要求工作区干净，git 忽略但文件不动）
 /.agent-protocol/
+
+/data/context-sync-events.jsonl.*
+/data/task-reconcile.jsonl.*

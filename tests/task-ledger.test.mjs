@@ -463,54 +463,6 @@ test("人工验收与批量入口守住来源和版本，驳回保留原因与�
   assert.equal(rejected.task.acceptanceRecords.at(-1).source, "human");
 });
 
-test("主动处理入口校验人工来源，本地对账与持久队列可见且重复请求复用", async t => {
-  await resetLedger();
-  // Registration is not proof that a Codex execution session exists. The real
-  // background reconciler must observe an isolated, live-turn session fixture.
-  const sessionPath = join(tempDir, "sessions", "rollout-ai-work-session.jsonl");
-  const sessionAt = new Date().toISOString();
-  await writeFile(sessionPath, [
-    { type: "session_meta", timestamp: sessionAt, payload: { id: "ai-work-session", cwd: "/work", source: "cli" } },
-    { type: "event_msg", timestamp: sessionAt, payload: { type: "task_started", turn_id: "ai-work-fixture-turn" } },
-  ].map(item => JSON.stringify(item)).join("\n") + "\n");
-  t.after(() => rm(sessionPath, { force: true }));
-  const { base, child } = await startControlServer({ TASKCENTER_AI_WORKSPACE: "/work" });
-  t.after(() => child.kill());
-  await registerHttpSession(base, "ai-work-session");
-  const created = await fetch(`${base}/task-events`, { method: "POST", headers: taskHeaders(), body: JSON.stringify({ type: "task.create", event_id: "ai-work-create", task_id: "ai-work-task", session_id: "ai-work-session", workspace: "/work", title: "主动核实", goal: "核实待确认交付", evidence: ["probe:work"] }) });
-  assert.equal(created.status, 201);
-  const denied = await fetch(`${base}/ai/work`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-  assert.equal(denied.status, 403);
-  const handoffDenied = await fetch(`${base}/ai/work`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ handoff: { task_id: "ai-work-task" } }) });
-  assert.equal(handoffDenied.status, 403);
-  const init = { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost:3000", "x-taskcenter-action": "delegate" }, body: JSON.stringify({ intent: "优先主动核实" }) };
-  const noAnomaly = await (await fetch(`${base}/ai/work`, { ...init, body: "{}" })).json();
-  assert.equal(noAnomaly.queued, 0, "正常planned任务不触发空白主动分析");
-  const response = await fetch(`${base}/ai/work`, init);
-  assert.equal(response.status, 202);
-  const first = await response.json();
-  assert.equal(first.queued, 1);
-  let reconciliation;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const activity = await (await fetch(`${base}/ai/activity`)).json();
-    reconciliation = activity.rows.find(row => row.id === `${first.request_id}:reconciliation`);
-    if (reconciliation) break;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  assert.equal(reconciliation?.status, "succeeded", "在后台对账完成后检查幂等，而非依赖HTTP请求时序");
-  assert.notEqual(loadTasks().find(task => task.id === "ai-work-task")?.executionReconciliation?.basis, "session_missing");
-  const second = await (await fetch(`${base}/ai/work`, init)).json();
-  assert.equal(second.request_id, first.request_id);
-  assert.equal(second.reused, true);
-  const changed = await fetch(`${base}/ai/work`, { ...init, body: JSON.stringify({ intent: "优先恢复导出" }) });
-  assert.equal(changed.status, 409);
-  const unsafe = await fetch(`${base}/ai/work`, { ...init, body: JSON.stringify({ intent: "api_key=abcdefghijklmnop" }) });
-  assert.equal(unsafe.status, 400);
-  const activity = await (await fetch(`${base}/ai/activity`)).json();
-  assert.equal(activity.work.pending, 1);
-  assert.equal(activity.work.intent, "优先主动核实");
-  assert.equal(activity.rows.filter(row => row.id === first.request_id).length, 1);
-});
 
 function taskHeaders() {
   return {
@@ -519,21 +471,6 @@ function taskHeaders() {
   };
 }
 
-test("人工移交入口精确绑定任务归属和版本，不接受过期授权", async t => {
-  await resetLedger();
-  const { base, child } = await startControlServer({ TASKCENTER_AI_WORKSPACE: "/work" });
-  t.after(() => child.kill());
-  await registerHttpSession(base, "handoff-owner");
-  const headers = { "content-type": "application/json", origin: "http://localhost:3000", "x-taskcenter-action": "delegate" };
-  await fetch(`${base}/task-events`, { method: "POST", headers: taskHeaders(), body: JSON.stringify({ type: "task.create", event_id: "handoff-create", task_id: "handoff-task", session_id: "handoff-owner", workspace: "/work", agent: "codex", title: "明确移交", goal: "执行修复" }) });
-  const send = expected_event_id => fetch(`${base}/ai/work`, { method: "POST", headers, body: JSON.stringify({ handoff: { task_id: "handoff-task", expected_session_id: "handoff-owner", expected_event_id } }) });
-  assert.equal((await send("stale")).status, 409);
-  const response = await send("handoff-create"); assert.equal(response.status, 202);
-  const result = await response.json(); assert.equal(result.queued, 1);
-  const saved = JSON.parse(await readFile(join(tempDir, "runtime", "ai-work-request.json"), "utf8"));
-  assert.deepEqual(saved.task_ids, ["handoff-task"]);
-  assert.equal(saved.handoff.expected_session_id, "handoff-owner"); assert.equal(saved.handoff.expected_event_id, "handoff-create");
-});
 
 function legacyTaskHeaders() {
   return {
@@ -3423,6 +3360,7 @@ test("人工孤儿归档核对真实运行，保护活跃会话CLI和维护宿�
   context.after(() => maintenanceHost.kill("SIGTERM"));
   const headers = { "Content-Type": "application/json", Origin: "http://localhost:3000", "X-TaskCenter-Action": "delegate" };
   const sessions = join(tempDir, "sessions"), maintenance = join(tempDir, "runtime", "ai-maintenance-state.json");
+  await mkdir(join(tempDir, "runtime"), { recursive: true });
   await mkdir(sessions, { recursive: true });
   for (const scenario of ["ended", "busy", "cli", "maintenance", "unreadable", "old-terminal"]) {
     const id = `manual-orphan-${scenario}`;

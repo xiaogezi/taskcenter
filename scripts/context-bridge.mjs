@@ -1,3 +1,4 @@
+import { appendRotatingAudit } from "./rotating-audit.mjs";
 import { accessSync, chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -385,27 +386,22 @@ function saveMap(value) {
 }
 
 function appendAudit(value) {
-  mkdirSync(dirname(auditPath), { recursive: true });
-  const descriptor = openSync(auditPath, "a", 0o600);
-  try {
-    fchmodSync(descriptor, 0o600);
-    const failureCode = String(value.error || "").match(/\b(?:CORE_TASK_REQUIRED|CORE_REVISION_MISMATCH|CORE_RECOVERY_REQUIRED|CORE_TIMEOUT|USER_ATTESTATION_REQUIRED|IDEMPOTENCY_CONFLICT)\b/)?.[0]
-      || (String(value.error || "").includes("超时") ? "CONTEXT_TIMEOUT" : "SYNC_FAILED");
-    writeFileSync(descriptor, `${JSON.stringify({
-      schemaVersion: 2,
-      eventId: String(value.event?.event_id || "").slice(0, 200),
-      eventType: String(value.event?.type || "").slice(0, 80),
-      taskId: String(value.task?.id || value.taskCenterTaskId || "").slice(0, 200),
-      contextTaskId: String(value.contextTaskId || value.task?.contextTaskId || "").slice(0, 200),
-      status: value.status,
-      ...(value.reason ? { reason: value.reason } : {}),
-      ...(value.error ? { failureCode } : {}),
-      ...(Number.isFinite(value.elapsedMs) ? { elapsedMs: value.elapsedMs } : {}),
-      ...(value.packetDigest ? { packetDigest: value.packetDigest } : {}),
-      ...(value.idempotent ? { idempotent: true } : {}),
-      createdAt: new Date().toISOString(),
-    })}\n`);
-  } finally { closeSync(descriptor); }
+  const failureCode = String(value.error || "").match(/\b(?:CORE_TASK_REQUIRED|CORE_REVISION_MISMATCH|CORE_RECOVERY_REQUIRED|CORE_TIMEOUT|USER_ATTESTATION_REQUIRED|IDEMPOTENCY_CONFLICT)\b/)?.[0]
+    || (String(value.error || "").includes("超时") ? "CONTEXT_TIMEOUT" : "SYNC_FAILED");
+  appendRotatingAudit(auditPath, {
+    schemaVersion: 2,
+    eventId: String(value.event?.event_id || "").slice(0, 200),
+    eventType: String(value.event?.type || "").slice(0, 80),
+    taskId: String(value.task?.id || value.taskCenterTaskId || "").slice(0, 200),
+    contextTaskId: String(value.contextTaskId || value.task?.contextTaskId || "").slice(0, 200),
+    status: value.status,
+    ...(value.reason ? { reason: value.reason } : {}),
+    ...(value.error ? { failureCode } : {}),
+    ...(Number.isFinite(value.elapsedMs) ? { elapsedMs: value.elapsedMs } : {}),
+    ...(value.packetDigest ? { packetDigest: value.packetDigest } : {}),
+    ...(value.idempotent ? { idempotent: true } : {}),
+    createdAt: new Date().toISOString(),
+  }, 10 * 1024 * 1024);
 }
 
 async function withTimeout(operation, ms) {

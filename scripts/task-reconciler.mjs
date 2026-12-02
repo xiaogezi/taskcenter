@@ -1,10 +1,11 @@
+import { appendRotatingAudit } from "./rotating-audit.mjs";
 // 轻量确定性对账器：读取实际运行事实与任务账本，识别不一致并执行允许的机械修复，
 // 或生成明确的缺项。只对账，不重跑代码、不换模型、不因超时关闭任务、不伪造验收。
 //
 // 触发点：运行结束 / 回执到达时立即处理；服务启动时恢复未处理记录；低频扫描补漏。
 // 日常只读查询不经过本模块，不会出现“打开任务页面就改变账本”的副作用。
 import { evidenceFollowUp } from "../lib/task-workspace.mjs";
-import { existsSync, appendFileSync, mkdirSync, openSync, closeSync, fstatSync, readSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, openSync, closeSync, fstatSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { createHash } from "node:crypto";
@@ -14,6 +15,9 @@ import { inspectSessionStateAsync } from "./harnesses/codex-session.mjs";
 import { computeCompletionReadiness, sameSubject } from "./completion-state.mjs";
 import { readAcceptancePolicy, autoAcceptanceEvent } from "./acceptance-policy.mjs";
 import { autoArchiveReason, autoArchiveEvent, maintenanceOwnsTask, maintenanceStatePath } from "./task-auto-archive.mjs";
+
+export const taskReconcileStatePath = process.env.TASKCENTER_TASK_RECONCILE_STATE_PATH || `${taskReconcilePath}.state.json`;
+const appendReconciliation = row => appendRotatingAudit(taskReconcilePath, row, 20 * 1024 * 1024);
 
 const ACTIVE_TASK_STATUSES = new Set(["planned", "in_progress", "blocked"]);
 const RECONCILABLE_TASK_STATUSES = new Set([...ACTIVE_TASK_STATUSES, "done_claimed", "verified", "cancelled"]);
@@ -120,7 +124,7 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
             const action = { event_id: result.event.event_id, task_id: task.id, action: "auto_archived", archive_reason: reason, status: "succeeded" };
             actions.push(action);
             mkdirSync(dirname(taskReconcilePath), { recursive: true });
-            appendFileSync(taskReconcilePath, `${JSON.stringify({ type: "reconciliation.action", observedAt: new Date().toISOString(), actions: [action] })}\n`, { mode: 0o600 });
+            appendReconciliation({ type: "reconciliation.action", observedAt: new Date().toISOString(), actions: [action] });
           }
         } catch (error) { failures.push({ task_id: task.id, code: "reconciliation_failed", label: "归档失败", detail: error.message, key: fingerprint([task.id, reason, error.message]) }); }
         continue;
@@ -159,7 +163,7 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
       const action = actions.at(-1);
       if (action?.task_id === task.id) {
         mkdirSync(dirname(taskReconcilePath), { recursive: true });
-        appendFileSync(taskReconcilePath, `${JSON.stringify({ type: "reconciliation.action", observedAt: new Date().toISOString(), actions: [action] })}\n`, { mode: 0o600 });
+        appendReconciliation({ type: "reconciliation.action", observedAt: new Date().toISOString(), actions: [action] });
       }
     }
     const findings = loadTasks().filter(task => !task.archivedAt).flatMap(task =>
@@ -171,15 +175,21 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
     const noticeKeys = findings.map(item => item.key);
     const notifications = findings.filter(item => !priorKeys.has(item.key));
     const now = new Date().toISOString();
+    const snapshot = { type: "reconciliation.run", observedAt: now,
+      reconciled: reconciled.map(task => ({ id: task.id, sessionId: task.sessionId })), noticeKeys, failures, findings: notifications };
     if (reconciled.length || actions.length || notifications.length || noticeKeys.length !== priorKeys.size) {
       mkdirSync(dirname(taskReconcilePath), { recursive: true });
-      appendFileSync(taskReconcilePath, `${JSON.stringify({
+      appendReconciliation({
         type: "reconciliation.run",
         observedAt: now,
         reconciled: reconciled.map((task) => ({ id: task.id, sessionId: task.sessionId })),
-        noticeKeys, failures, findings: notifications,
-      })}\n`, { mode: 0o600 });
+        noticeCount: noticeKeys.length, failures, findings: notifications,
+      });
     }
+    mkdirSync(dirname(taskReconcileStatePath), { recursive: true });
+    const temp = `${taskReconcileStatePath}.${process.pid}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(snapshot)}\n`, { mode: 0o600 });
+    renameSync(temp, taskReconcileStatePath);
     return { reconciled, findings, actions, notifications, observedAt: now };
   } finally { reconciling = false; }
 }
@@ -192,6 +202,9 @@ export function queryFindings() {
 }
 
 export function lastReconciliation() {
+  try { return JSON.parse(readFileSync(taskReconcileStatePath, "utf8")); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  // Bootstrap existing installations once, before the first snapshot is saved.
   if (!existsSync(taskReconcilePath)) return null;
   const descriptor = openSync(taskReconcilePath, "r");
   try {

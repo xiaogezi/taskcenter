@@ -207,7 +207,7 @@ test("ledger retries remain exact after detail expiry and ID cache expiry", asyn
 });
 
 test("cold archive dry-run/execution keeps core facts, replay, counts and identities", t => {
-  const old = now - 40 * 86400000;
+  const old = now - 8 * 86400000;
   const input = [event("create", "task.create", old), ...Array.from({ length: 600 }, (_, n) => event(`cold-${n}`, "tool.call", old)),
     event("contract", "task.update", old), event("verify", "verification.reported", old), event("review", "review.reported", old),
     event("accept", "acceptance.recorded", old), event("reconcile", "task.execution_reconciled", old),
@@ -215,9 +215,17 @@ test("cold archive dry-run/execution keeps core facts, replay, counts and identi
   const source = fixture(t, input), dir = join(source, "..");
   migrateTaskEvents(source);
   const ledger = join(dir, "ledger.json"), tasks = [{ id: "task", archivedAt: new Date(old).toISOString(), toolCalls: 600 },
-    { id: "active", toolCalls: 1 }, { id: "recent", archivedAt: new Date(now - 29 * 86400000).toISOString(), toolCalls: 1 }];
+    { id: "active", toolCalls: 1 }, { id: "recent", archivedAt: new Date(now - 6 * 86400000).toISOString(), toolCalls: 1 }];
   writeFileSync(ledger, JSON.stringify(tasks));
   const env = { ...process.env, TASKCENTER_TASK_EVENTS_PATH: source, TASKCENTER_TASK_LEDGER_PATH: ledger };
+  delete env.TASKCENTER_TOOL_ARCHIVE_DAYS;
+  const configured = { ...env, TASKCENTER_TOOL_ARCHIVE_DAYS: "30" };
+  const overridden = spawnSync(process.execPath, ["scripts/task-event-retention.mjs", "--archive-tool-calls", "--dry-run"], { env: configured, encoding: "utf8" });
+  assert.equal(overridden.status, 0, overridden.stderr);
+  assert.equal(JSON.parse(overridden.stdout).candidates, 0);
+  const explicit = spawnSync(process.execPath, ["scripts/task-event-retention.mjs", "--archive-tool-calls", "--days", "7", "--dry-run"], { env: configured, encoding: "utf8" });
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.equal(JSON.parse(explicit.stdout).candidates, 600);
   const dry = spawnSync(process.execPath, ["scripts/task-event-retention.mjs", "--archive-tool-calls", "--dry-run"], { env, encoding: "utf8" });
   assert.equal(dry.status, 0, dry.stderr);
   assert.equal(JSON.parse(dry.stdout).candidates, 600);

@@ -1,26 +1,14 @@
-AI 行为页支持可选“本轮目标”（最多 2000 字）：留空仅处理尚未分析的新异常，填写后先按明确任务名称或标识关联，无法关联时给本地回执且不调用模型；匹配后持久保存并传入分析与维护 CLI，页面展示模型理解、逐项分析及行动回执。相同目标复用未完成分析轮次，不同目标在旧轮次未结束时返回明确冲突并保留输入；执行中的维护不抢占，新目标持久等待下一次核对。疑似凭据拒绝落盘，本机路径隐去；目标不扩大原任务契约。受理请求最长等待 12 秒，超时提示核对已登记请求，不把未知结果冒充失败。
-
 # TaskCenter（任务中心）
 
 Codex 已收到本轮任务绑定或成功的 begin/resume 回执时，同一交付可沿用绑定。需要的契约或交接内容被截断时，通过已有游标补读。当前 Session 无可见任务时，纯查询直接执行，新交付直接 begin，继续本会话已归档的交付则用原 task_id resume。工具门禁每次读取当前归属、调度档和豁免状态，预算、合同与交接信息留在任务准备入口读取。
 
-AI 页面提供“立即主动处理”：无需任务 ID，仅排队新的明确异常或目标已明确关联的任务，立即返回受理；全账本本地对账在后台执行，成功或失败另留回执。重复点击复用未完成轮次，重启可接续；页面显示分析、维护行动、工具调用和效果回执，时间线刷新失败不会覆盖受理反馈。当前配置已按用户授权启用 `automatic.scope=all_projects` 与 `automatic.actions=true`；关闭 actions 可回退为仅分析。核实结果不代表业务任务完成，不上传原始会话。
-
-治理分析有异常或可继续步骤时自动进入 `.local/runtime/ai-maintenance-state.json` 持久行动队列。维护宿主单任务运行 Claude CLI，沿用真实 SessionStart 登记、项目 Hook 与 MCP task_resume 接续原任务；CLI 交互权限预先授权，不关闭 Hook。先核对原执行者已停止，并检查同工作区其他活跃执行者，不能确认时保留队列而不抢占。Agent 在原契约内读取现场、修复、验证并登记证据。页面顶部显示当前任务名称、处理原因、账本阶段、最近操作与下一步。每次工具调用保存白名单参数的安全摘要并关联返回，隐藏疑似凭据与用户目录，不保存写入正文或原始工具输出；任务满足当前契约的交付证据后才显示已闭环，CLI 退出成功不等于任务完成，独立验收另行记录。
-
-执行通道失败时行动保留，五分钟后核对再试；同一轮最多三次。已确认网关拒绝工具与推理协议的错误记录 `AI_ACTION_PROTOCOL_UNSUPPORTED`，停止自动重试；修复供应商配置后由人工重新授权接续。诊断仅持久保存退出码、结果类型及有界原因代码，不保存原始 stderr 或网关正文。进程中断或部分工具已执行时，先核对账本及产物，不盲目重放；有已停止宿主依据的行动可冷却后接续，仍无法确认的显示“待核对接续”。同一异常不因普通事件或空白按钮重新分析；新的失败诊断或填写明确任务名称的新请求才可重新触发治理。健康主线服务、本地确定性对账不等待模型；候选和测试环境保持禁用自动 AI。维护不授予读取凭据、修改 `~/.codex`、绕过契约或代替独立验收的权限。
-
-维护接续采用任务级显式移交：在 AI 页选择具体 Codex 任务并点击“授权此任务由维护 AI 接续”。现有 `POST /ai/work` 接收 `handoff: {task_id, expected_session_id, expected_event_id}`，人工同源入口核对归属和版本，并持久绑定工作区及内容快照。明确移交直接进入执行队列，不重复调用分析模型；执行前核对原宿主和同工作区其他宿主空闲，现场不可读或 CLI 活跃时等待。仅普通事件号更新会刷新预期版本并保留行动；任务内容变化替换为当前规则快照并撤销移交授权，归属或工作区变化取消旧行动。恢复意图不会因观察器已去重而丢失。普通会话一轮结束本身不授权接管；已由维护宿主承载的任务仍走原恢复路径。关闭 actions 可退回仅分析；本次不迁移历史授权，不重放已取消行动。
-
-维护执行沿用 Claude Code 的连接配置。使用 CC Switch 管理非原生模型时，上游格式须匹配供应商接口，并开启 Claude 本地路由完成转换；仅切换模型或保存供应商卡片并不会启用转换。路由进程须持续可用。TaskCenter 不另建协议代理、不读取供应商密钥，也不自动切换执行器；配置方式见 [CC Switch 供应商文档](https://github.com/farion1231/cc-switch/blob/main/docs/user-manual/en/2-providers/2.1-add.md)。
+`/ai` 保留本地确定性对账、历史治理/维护/Jev 日志展示及人工选择的无工具分析。自动观察、维护派发与接续宿主已移除，不再提供“立即主动处理”或移交入口；历史日志和任务记录继续保留。
 
 AI 辅助以推进契约内交付为目标：`taskcenter_task_prepare`、任务写入回包和指定任务的摘要查询返回 `agent_guidance`。规则立即提供契约补齐、阻塞恢复、已有验证复用及 Subject 绑定修复步骤；已有 AI 结果只在快照一致且输出有效时作为补充，读取受限日志尾部，不启动或等待模型。Agent 自行执行授权范围内的动作，完成后通过原有任务与证据接口记录事实。响应过大时保留首个规则动作，其余通过 continuation 读取。`/ai` 展示推进建议和任务后续账本事实，明确不把任务变化等同于建议采纳，不替代独立验收。CLI、日志缺失或旧结果不阻塞主线，且不能把缺少完成登记当成停工理由。
 
-「后台日志 / AI 行为」诊断页面 `/ai` 默认展示自主治理。`config/ai-governance.json / automatic.enabled` 启用受管理的独立观察器：按配置范围筛选明确阻塞与验证失败，正常进度、回合结束、执行待确认和单纯缺证据均本地处理且不调用模型；仅对符合条件的异常由 Jev 判断是否需要参与，Claude/DeepSeek 分析证据或阻塞；Jev 未配置或失败时由 DeepSeek 自主判断。无需手动输入任务 ID，手动分析保留在折叠入口。分析快照只含受限任务字段与已登记证据摘要，不读取会话正文、文件或完整日志；本机路径隐去，疑似密钥拒绝发送。分析 CLI 禁用工具、MCP、项目上下文与会话持久化，超时 120 秒；维护 CLI 则使用工具和现有 Hook，单次执行最长十分钟。自动推理并发一，同一异常信号跨恢复与重启持久去重，普通进度、Subject 与观察时间变化不触发重分析；新异常每任务间隔至少一分钟。推理失败返回规则检查且不定时重试，五分钟通道冷却仅限制其他新异常调用；规则结果也可进入行动队列。确定性对账独立于 AI CLI：服务启动和低频扫描自动核对未归档任务，复用本地 Codex 回合结束事实收口 Run；正在运行的维护宿主不被误收口，缺少会话或运行证据时登记恢复动作，不凭时间推断完成或取消。只有当前 Run 的版本证据满足原契约才补齐 done_claimed，独立验收保持不变。逐条扫描让出事件循环，不等待模型。
+确定性对账在服务启动和低频扫描中核对任务与本地运行事实，不依赖模型。人工分析只发送经过筛选、脱敏的任务快照，禁用工具和 MCP，不执行维护，不代替独立验收。
 
 治理行为写入 `data/ai-activity.jsonl`（可通过 `TASKCENTER_AI_ACTIVITY_PATH` 隔离）；Jev 观察从 `TASKCENTER_JEV_RUNTIME_DIR/events.jsonl` 及上一轮日志读取。`GET /ai/activity`、`GET /ai/snapshot` 与受同源人工动作校验的 `POST /ai/analyze` 是工作台入口。自主处置逐条写入 `data/task-reconcile.jsonl`，对应任务事件持久化运行依据和恢复动作，`/ai` 展示实际动作、结果及失败原因。任务页将执行待确认从执行中分开统计。页面仅展示平台已有记录，不暴露模型内部思维；未记录的用量和原因明确显示未知，历史保留范围遵循原来源，不重放旧任务。
-
-观察器通过任务快照变化发现新事件，不批量重放已结束历史。运行状态与去重状态分别写入 runtime 下的 `ai-observer-health.json`、`ai-observer-state.json`，页面显示心跳、待判断数量与当前任务。Jev 复用宿主已有 `TYPESAFE_API_KEY` 环境变量，不读取凭据文件；候选 dry-run 环境禁用自动推理。停止观察器会终止未结束的 CLI，下一次服务启动恢复观察；配置或日志故障会停止观察器并展示异常，核心服务不依赖它。
 
 TaskCenter 是一个本地优先、核心协议与平台解耦的任务治理看板。人、Agent、CI、PR 审查平台和其他任务平台都可以创建任务、提交证据与独立验收；Codex、Claude Code、Context Agent、MCP 和 Hook 都只是可选适配器。
 
@@ -257,7 +245,7 @@ TaskCenter 是执行合同、运行状态、验证、Review、验收的权威来
 
 ## 数据文件
 
-运行态写入 `data/`，并由 `.gitignore` 排除，包括读取白名单、门禁豁免白名单、任务事件与投影、复用决策和改进提案。旧 `routing-control.json`、`delegations.json` 仅作历史留存，不读取或改写。删除运行态前请确认范围；TaskCenter 不应删除或改写 `~/.codex` 下的会话与认证数据。
+运行态写入 `data/`，并由 `.gitignore` 排除，包括读取白名单、门禁豁免白名单、任务事件与投影、复用决策和改进提案。旧路由与派发数据无运行时消费者，可校验后 gzip 冷存至 `data/archives/`；不读取或重放。删除运行态前请确认范围；TaskCenter 不应删除或改写 `~/.codex` 下的会话与认证数据。
 
 ## 开发与验证
 
@@ -377,7 +365,7 @@ node scripts/task-backlog.mjs --unarchive-auto --execute --plan /tmp/taskcenter-
 ```sh
 node scripts/task-event-retention.mjs --archive-tool-calls --dry-run
 node scripts/task-event-retention.mjs --archive-tool-calls
-# 自定义已归档静默天数（默认30天）；零天仅在明确需要时使用
+# 自定义已归档静默天数（默认7天，可用 TASKCENTER_TOOL_ARCHIVE_DAYS 覆盖）；零天仅在明确需要时使用
 node scripts/task-event-retention.mjs --archive-tool-calls --days 60 --dry-run
 # 可选完整文件回收；应安排无其他写入的维护窗口，大库可能持有较长写锁
 node scripts/task-event-retention.mjs --archive-tool-calls --vacuum
@@ -388,3 +376,11 @@ node scripts/task-event-retention.mjs --archive-tool-calls --vacuum
 L0 支持纯搜索 `rg`/`grep`、进程查询 `pgrep`、macOS `scutil --proxy`（包括可信 RTK 包装），仍校验安装身份；Homebrew 全局 Codex 附带 rg 仅支持固定 arm64 安装路径并核对 OpenAI 签名，禁止 `rg --pre`/`--hostname-bin`、`scutil --set`、命令替换、重定向及未知复合写命令。
 
 设置页 `/settings` 合并本地服务和数据健康状态，提供立即同步、验收与归档策略配置，以及默认折叠的门禁豁免白名单。策略由 `GET /acceptance-policy` 读取、`POST /acceptance-policy` 经本地人工操作校验后原子保存；时长使用非负安全整数毫秒。正式服务写回项目 `config/acceptance-policy.json`（可用 `TASKCENTER_ACCEPTANCE_POLICY_PATH` 覆盖），隔离候选使用自身配置。设置即时作用于后续验收与对账，不改变 strict 和运行保护边界。退役的项目试点、改进建议页面与反思 API 已移除，历史数据保留。同步器仍遵守原有内容读取白名单，设置页不再提供该白名单编辑入口。
+
+### 审计日志容量与测试隔离
+
+- Context 同步审计 `data/context-sync-events.jsonl` 达 10 MiB 前轮转，对账日志 `data/task-reconcile.jsonl` 达 20 MiB 前轮转；各保留 `.1`、`.2` 两份历史，文件权限 `0600`。`/ai` 同时读取当前与两份对账日志。
+- 去重键只保存在原子快照 `data/task-reconcile.jsonl.state.json`（可用 `TASKCENTER_TASK_RECONCILE_STATE_PATH` 覆盖），不再向每轮日志重复追加。首次运行兼容读取既有对账尾记录，随后 `lastReconciliation()` 优先读取快照；快照与轮转日志均不入 Git。
+- 测试运行器为 `TASKCENTER_CONTEXT_AUDIT_PATH` 设置临时目录；Context bridge 测试单独运行时也自行隔离，不写正式同步审计。
+- 已归档任务的 `tool.call` 冷归档默认阈值为 7 天，`TASKCENTER_TOOL_ARCHIVE_DAYS` 或 CLI `--days` 可覆盖（CLI 优先）。压缩校验后仅从 SQLite 热索引移除工具事件，原始任务 journal 保留重放依据；非工具核心事件及 ledger 不删除。
+- 迁移只读原始归档、历史对账和退役路由/派发数据可在确认无活跃读写后 gzip 保存到 `data/archives/`；对原始字节 SHA-256 回读校验成功后才移除未压缩副本。恢复历史迁移时先解压对应归档至原路径，当前已激活的存储不依赖旧副本。

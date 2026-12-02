@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendRotatingAudit } from "./rotating-audit.mjs";
 import { autoAcceptanceActor, autoAcceptanceEvent, readAcceptancePolicy } from "./acceptance-policy.mjs";
 import { loadTasks, recordTaskEvent, taskReconcilePath, taskSessionAgent, isContextShadowTask, TaskLedgerError } from "./task-ledger.mjs";
 import { responsibilityQueue } from "../lib/task-workspace.mjs";
@@ -122,7 +121,6 @@ export async function executeBacklog({ plan_id, mode = "accept_ready" }, options
     failed: results.filter(item => !item.accepted).length, duration_ms: Date.now() - started };
   audit.reasons = Object.fromEntries([...new Set(results.filter(item => item.accepted && item.archive_reason).map(item => item.archive_reason))]
     .map(reason => [reason, results.filter(item => item.accepted && item.archive_reason === reason).length]));
-  mkdirSync(dirname(taskReconcilePath), { recursive: true });
-  appendFileSync(taskReconcilePath, JSON.stringify(audit) + "\n", { mode: 0o600 });
+  appendRotatingAudit(taskReconcilePath, audit, 20 * 1024 * 1024);
   return { ...audit, results, ended_session_tasks: preview.ended_session_tasks };
 }

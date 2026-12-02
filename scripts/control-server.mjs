@@ -21,12 +21,9 @@ import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { markPrepareStage, observeControlRequest } from "./control-request-observation.mjs";
-import { currentMaintenanceAction, safeActionText } from "./ai-maintenance.mjs";
+import { currentMaintenanceAction } from "./ai-maintenance.mjs";
 import { inspectSessionStateAsync } from "./harnesses/codex-session.mjs";
 import { isProcessTreeAlive } from "./process-tree.mjs";
-import {
-  DispatchError,
-} from "./dispatch-core.mjs";
 import {
   defaultSessionsRoot,
 } from "./session-cli.mjs";
@@ -59,8 +56,6 @@ import {
   TaskLedgerError,
 } from "./task-ledger.mjs";
 import { runReconciliation, queryFindings, lastReconciliation } from "./task-reconciler.mjs";
-import { requestAutomaticWork } from "./ai-observer.mjs";
-import { auditWriter } from "./jev-advisor.mjs";
 import {
   loadTaskReuseDecisions,
   recordTaskReuseDecision,
@@ -101,7 +96,6 @@ const aiActivityPath = resolve(process.env.TASKCENTER_AI_ACTIVITY_PATH || join(p
 const jevActivityPath = join(resolve(process.env.TASKCENTER_JEV_RUNTIME_DIR || join(projectRoot, ".local", "jev-pilot")), "events.jsonl");
 const aiGovernance = createGovernanceRunner({ path: aiActivityPath });
 const aiRuntime = resolve(process.env.TASKCENTER_RUNTIME_DIR || join(projectRoot, ".local/runtime"));
-let proactiveWork = null;
 const host = "127.0.0.1";
 function releaseInfo() {
   const revision = String(process.env.TASKCENTER_RELEASE_REVISION || "").trim();
@@ -198,26 +192,10 @@ const server = createServer(async (request, response) => {
       if (response.destroyed) return;
       const observer = readSnapshot(join(resolve(process.env.TASKCENTER_RUNTIME_DIR || join(projectRoot, ".local/runtime")), "ai-observer-health.json"), { status: "stopped" });
       const stale = !observer.updated_at || Date.now() - Date.parse(observer.updated_at) > 15_000;
-      const work = readSnapshot(join(aiRuntime, "ai-work-request.json"), null);
-      const state = readSnapshot(join(aiRuntime, "ai-observer-state.json"), { tasks: {} });
       const maintenance = readSnapshot(join(aiRuntime, "ai-maintenance-state.json"), { actions: {} });
       const tasks = loadVisibleTasks();
-      const pending = work ? work.task_ids.filter(id => tasks.some(task => task.id === id && !task.archivedAt && ["planned", "in_progress", "blocked"].includes(task.status)) && state.tasks[id]?.request_id !== work.id).length : 0;
-      const counts = Object.values(maintenance.actions).reduce((counts, item) => { counts[item.status] = (counts[item.status] || 0) + 1; return counts; }, {});
-      sendJson(response, 200, { ...presentActivity(page, { tasks, running: aiGovernance.running || (!stale && (observer.status === "analyzing" || observer.maintenance?.status === "executing")) }), current_action: currentMaintenanceAction(maintenance.actions, tasks, observer, stale), observer: { ...observer, stale }, maintenance: counts, work: work ? { id: work.id, at: work.at, total: work.task_ids.length, pending, intent: work.intent || "", results: tasks.filter(task => work.task_ids.includes(task.id) && state.tasks[task.id]?.request_id === work.id).slice(0, 10).map(task => ({ task_id: task.id, title: safeActionText(task.title), ...state.tasks[task.id]?.work_result, action: maintenance.actions[task.id]?.request_id === work.id ? maintenance.actions[task.id].latest_operation?.summary : null })) } : null });
-      return;
-    }
-    if (request.method === "POST" && request.url === "/ai/work") {
-      verifyManualTaskAction(request);
-      const body = await readJsonBody(request);
-      const operation = (proactiveWork || Promise.resolve()).catch(() => {}).then(async () => {
-        const profile = readSnapshot(resolve(process.env.TASKCENTER_AI_CONFIG_PATH || join(projectRoot, "config/ai-governance.json")), {});
-        const work = await requestAutomaticWork({ tasks: loadVisibleTasks(), workspace: resolve(process.env.TASKCENTER_AI_WORKSPACE || projectRoot), profile, runtime: aiRuntime, intent: body.intent, handoff: body.handoff, record: auditWriter(aiActivityPath), reconcile: () => runReconciliation({ availableSessionIds: availableSessionIds() }) });
-        return { accepted: true, request_id: work.id, queued: work.task_ids.length, reused: work.reused, intent: work.intent };
-      });
-      proactiveWork = operation;
-      try { sendJson(response, 202, await operation); }
-      finally { if (proactiveWork === operation) proactiveWork = null; }
+      sendJson(response, 200, { ...presentActivity(page, { tasks, running: aiGovernance.running }),
+        current_action: currentMaintenanceAction(maintenance.actions, tasks, observer, stale) });
       return;
     }
     if (request.method === "POST" && request.url === "/ai/analyze") {
@@ -439,7 +417,7 @@ const server = createServer(async (request, response) => {
     if (request.method === "POST" && request.url === "/session-selection") {
       verifyActionRequest(request);
       const body = await readJsonBody(request);
-      if (!["allowlist", "selected", "all"].includes(body.mode)) throw new DispatchError(400, "会话白名单模式无效。");
+      if (!["allowlist", "selected", "all"].includes(body.mode)) throw new TaskLedgerError(400, "会话白名单模式无效。");
       const selection = normalizeSessionAllowlist({
         mode: "allowlist",
         threadIds: body.threadIds,
@@ -466,8 +444,8 @@ const server = createServer(async (request, response) => {
       verifyActionRequest(request);
       const body = await readJsonBody(request);
       const sessionId = String(body.session_id || "").trim().toLowerCase();
-      if (!sessionIdPattern.test(sessionId)) throw new DispatchError(400, "Session ID 无效。");
-      if (typeof body.enabled !== "boolean") throw new DispatchError(400, "enabled 必须是 boolean。");
+      if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
+      if (typeof body.enabled !== "boolean") throw new TaskLedgerError(400, "enabled 必须是 boolean。");
       const selection = updateSessionAllowlist(readSessionAllowlist(gateSessionAllowlistPath), sessionId, body.enabled);
       persistJsonObject(gateSessionAllowlistPath, selection);
       sendJson(response, 200, {
@@ -481,7 +459,7 @@ const server = createServer(async (request, response) => {
       verifyBoundMcpRequest(request);
       const body = await readJsonBody(request);
       const sessionId = String(body.session_id || "").trim().toLowerCase();
-      if (!sessionIdPattern.test(sessionId)) throw new DispatchError(400, "Session ID 无效。");
+      if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
       const registered = Boolean(loadSessionRegistry()[sessionId]);
       const selection = readSessionAllowlist(gateSessionAllowlistPath);
       sendJson(response, 200, {
@@ -494,9 +472,9 @@ const server = createServer(async (request, response) => {
       verifyBoundMcpRequest(request);
       const body = await readJsonBody(request);
       const sessionId = String(body.session_id || "").trim().toLowerCase();
-      if (!sessionIdPattern.test(sessionId)) throw new DispatchError(400, "Session ID 无效。");
-      if (typeof body.enabled !== "boolean") throw new DispatchError(400, "enabled 必须是 boolean。");
-      if (!loadSessionRegistry()[sessionId]) throw new DispatchError(409, "当前 Session 尚未登记，不能修改门禁豁免。");
+      if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
+      if (typeof body.enabled !== "boolean") throw new TaskLedgerError(400, "enabled 必须是 boolean。");
+      if (!loadSessionRegistry()[sessionId]) throw new TaskLedgerError(409, "当前 Session 尚未登记，不能修改门禁豁免。");
       const selection = updateSessionAllowlist(readSessionAllowlist(gateSessionAllowlistPath), sessionId, body.enabled);
       persistJsonObject(gateSessionAllowlistPath, selection);
       sendJson(response, 200, {
@@ -509,7 +487,7 @@ const server = createServer(async (request, response) => {
       verifyBoundMcpRequest(request);
       const body = await readJsonBody(request);
       const sessionId = String(body.session_id || "").trim().toLowerCase();
-      if (!sessionIdPattern.test(sessionId)) throw new DispatchError(400, "Session ID 无效。");
+      if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
       const profile = loadSessionRegistry()[sessionId]?.scheduledReadonly;
       sendJson(response, 200, {
         accepted: true,
@@ -525,8 +503,8 @@ const server = createServer(async (request, response) => {
       verifyBoundMcpRequest(request);
       const body = await readJsonBody(request);
       const sessionId = String(body.session_id || "").trim().toLowerCase();
-      if (!sessionIdPattern.test(sessionId)) throw new DispatchError(400, "Session ID 无效。");
-      if (typeof body.enabled !== "boolean") throw new DispatchError(400, "enabled 必须是 boolean。");
+      if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
+      if (typeof body.enabled !== "boolean") throw new TaskLedgerError(400, "enabled 必须是 boolean。");
       const profile = setSessionScheduledReadonlyScanExemption(sessionId, body.enabled);
       sendJson(response, 200, {
         accepted: true,
@@ -971,7 +949,7 @@ const server = createServer(async (request, response) => {
       const body = await readJsonBody(request);
       const action = String(body.action || "");
       if (!["complete", "remove", "restore"].includes(action)) {
-        throw new DispatchError(400, "需求操作无效。");
+        throw new TaskLedgerError(400, "需求操作无效。");
       }
       verifyRequirementExists(requirementId);
       const current = requirementOverrides[requirementId] || {};
@@ -992,7 +970,7 @@ const server = createServer(async (request, response) => {
     }
     sendJson(response, 404, { error: "接口不存在。" });
   } catch (error) {
-    const known = error instanceof AiGovernanceError || error instanceof SessionSwitchError || error instanceof DispatchError || error instanceof TaskLedgerError || error instanceof TaskReuseAdvisorError;
+    const known = error instanceof AiGovernanceError || error instanceof SessionSwitchError || error instanceof TaskLedgerError || error instanceof TaskReuseAdvisorError;
     const statusCode = known ? error.statusCode : 500;
     if (!known) {
       console.error("TaskCenter control error:", safeError(error));
@@ -1156,25 +1134,25 @@ async function syncNow() {
 function verifyActionRequest(request) {
   const origin = request.headers.origin;
   if (!origin || !allowedOrigins.has(origin)) {
-    throw new DispatchError(403, "请求来源不是本机 TaskCenter 页面。");
+    throw new TaskLedgerError(403, "请求来源不是本机 TaskCenter 页面。");
   }
   if (request.headers["x-taskcenter-action"] !== "delegate") {
-    throw new DispatchError(403, "缺少 Session 投递确认标记。");
+    throw new TaskLedgerError(403, "缺少 Session 投递确认标记。");
   }
   if (!String(request.headers["content-type"] || "").startsWith("application/json")) {
-    throw new DispatchError(415, "请求必须使用 JSON。");
+    throw new TaskLedgerError(415, "请求必须使用 JSON。");
   }
 }
 
 function validateInboxIds(ids) {
   if (!ids.length || ids.some((id) => typeof id !== "string" || !/^[A-Za-z0-9._-]{1,160}$/.test(id))) {
-    throw new DispatchError(400, "Inbox 需求 ID 无效。");
+    throw new TaskLedgerError(400, "Inbox 需求 ID 无效。");
   }
 }
 
 function validateInboxDecision(decision) {
   if (!["continue", "discard", "clear"].includes(decision)) {
-    throw new DispatchError(400, "Inbox 决策无效。");
+    throw new TaskLedgerError(400, "Inbox 决策无效。");
   }
 }
 
@@ -1361,13 +1339,13 @@ async function readJsonBody(request) {
   for await (const chunk of request) {
     raw += chunk;
     if (raw.length > 16_384) {
-      throw new DispatchError(413, "请求内容过大。");
+      throw new TaskLedgerError(413, "请求内容过大。");
     }
   }
   try {
     return JSON.parse(raw || "{}");
   } catch {
-    throw new DispatchError(400, "请求 JSON 无效。");
+    throw new TaskLedgerError(400, "请求 JSON 无效。");
   }
 }
 
@@ -1420,7 +1398,7 @@ function persistJsonObject(path, value) {
 function verifyRequirementExists(requirementId) {
   const dashboard = JSON.parse(readFileSync(dashboardPath, "utf8"));
   if (!(dashboard.requirements || []).some((item) => item.id === requirementId)) {
-    throw new DispatchError(404, "需求不存在或已被重新整理。");
+    throw new TaskLedgerError(404, "需求不存在或已被重新整理。");
   }
 }
 

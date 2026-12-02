@@ -10,6 +10,7 @@ function retentionSetting(name, fallback) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error(`INVALID_${name}`);
   return value;
 }
+export const TOOL_ARCHIVE_DAYS = retentionSetting("TASKCENTER_TOOL_ARCHIVE_DAYS", 7);
 export const TOOL_RETENTION_MS = retentionSetting("TOOL_RETENTION_MS", 14 * 86400000);
 export const TOOL_RETENTION_BYTES = retentionSetting("TOOL_RETENTION_BYTES", 50 * 1024 * 1024);
 export const storePaths = source => ({ database: `${source}.sqlite`, marker: `${source}.storage.json`, migration: `${source}.migration.json` });
@@ -260,7 +261,7 @@ export class TaskEventStore {
     }
     return { deleted, detail_bytes: bytes, max_bytes: maxBytes, retention_days: retentionMs / 86400000 };
   }
-  archiveToolCalls({ tasks, now = Date.now(), days = 30, dryRun = true, archiveDir = join(dirname(this.source), "archives") } = {}) {
+  archiveToolCalls({ tasks, now = Date.now(), days = TOOL_ARCHIVE_DAYS, dryRun = true, archiveDir = join(dirname(this.source), "archives") } = {}) {
     if (!Number.isFinite(days) || days < 0) throw new Error("INVALID_ARCHIVE_DAYS");
     this.sync();
     this.db.exec("BEGIN IMMEDIATE");
