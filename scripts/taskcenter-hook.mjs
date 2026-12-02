@@ -46,7 +46,7 @@ try {
   // grammar without waiting on the control service. A missing/corrupt registry
   // or a scheduled profile falls back to the existing authoritative gate.
   if (action === "pre-tool-use" && sessionId && !scheduledReadonly && !isInteractiveExec(event)
-    && isReadOnlyInspection(event) && isKnownOrdinarySession() && isFastPathWorkdirWithinWorkspace(event)) {
+    && ordinaryInspectionIssue(event) === null && isKnownOrdinarySession()) {
     console.log("TaskCenter L0 确定性只读检查放行（快速放行，不登记任务或逐次计数）");
     process.exit(0);
   }
@@ -799,7 +799,7 @@ function isFastPathWorkdirWithinWorkspace(payload) {
 }
 
 async function isL0ReadOnlyInspection(payload) {
-  if (!isReadOnlyInspection(payload)) return false;
+  if (ordinaryInspectionIssue(payload) !== null) return false;
   if (preparedTask) return !preparedTask.active_task;
   const result = await request("GET", "/session-status");
   const current = Array.isArray(result.sessions)
@@ -819,18 +819,23 @@ function hasCustomExecutionShell(payload) {
   return Object.hasOwn(payload, "shell") || Boolean(input && typeof input === "object" && Object.hasOwn(input, "shell"));
 }
 
-function isReadOnlyInspection(payload) {
+function ordinaryInspectionIssue(payload) {
   const toolName = String(payload.tool_name || payload.tool || payload.name || "");
-  if (["Read", "Grep", "Glob"].includes(toolName)) return true;
-  if (!["Bash", "exec_command"].includes(toolName)) return false;
-  if (hasCustomExecutionShell(payload)) return false;
+  const nativeRead = ["Read", "Grep", "Glob"].includes(toolName);
+  if (!nativeRead && !["Bash", "exec_command"].includes(toolName)) {
+    return "L0_TOOL_NOT_READ_ONLY";
+  }
+  if (!isFastPathWorkdirWithinWorkspace(payload)) return "L0_WORKDIR_NOT_VERIFIED";
+  if (nativeRead) return null;
+  if (hasCustomExecutionShell(payload)) return "L0_CUSTOM_SHELL";
   const input = payload.tool_input && typeof payload.tool_input === "object"
     ? payload.tool_input
     : {};
   const command = String(input.cmd || input.command || payload.command || "").trim();
-  if (!command) return false;
-  const batch = inspectionBatch(command);
-  return Boolean(batch?.every(({ words, heredoc }) => isReadOnlyCommand(words, heredoc, input.workdir || input.cwd || workspace)));
+  const batch = command && inspectionBatch(command);
+  if (!batch) return "L0_COMMAND_FORM_UNSUPPORTED";
+  return batch.every(({ words, heredoc }) => isReadOnlyCommand(words, heredoc, input.workdir || input.cwd || workspace))
+    ? null : "L0_COMMAND_NOT_RECOGNIZED";
 }
 
 function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = false) {
@@ -847,6 +852,11 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
     return allowed.includes(name) && isReadOnlyCommand(remote, false, "/", depth + 1, true);
   } });
   if (trusted !== null) return !heredoc && trusted;
+  // Fixed local macOS query; do not add /usr/sbin to the generic inventory.
+  if (!remote && process.platform === "darwin" && !heredoc && words.length === 2
+    && words[0] === "/usr/sbin/scutil" && words[1] === "--proxy") {
+    return isTrustedSystemQuery(words[0], "scutil", "/usr/sbin/scutil");
+  }
   if (!remote && !isTrustedInspectionEntry(words[0], { cwd })) return false;
   const tokens = [...words];
   if (basename(tokens[0]) === "rtk") {
@@ -1345,7 +1355,15 @@ async function requireTask() {
 }
 
 function noActiveTaskError() {
-  return new Error(`当前 Session 无活跃任务（TASKCENTER_NO_ACTIVE_TASK）。真实 Hook 身份：${JSON.stringify({ session_id: sessionId, workspace })}。\n该操作不满足 L0 确定性只读规则（L0_COMMAND_NOT_RECOGNIZED）。纯路径探测可直接使用 which NAME、command -v NAME 或 type NAME。`);
+  const issue = ordinaryInspectionIssue(event);
+  const explanation = {
+    L0_TOOL_NOT_READ_ONLY: "该工具没有声明为只读，沿用正式任务门禁。",
+    L0_WORKDIR_NOT_VERIFIED: "无法确认实际执行目录在当前工作区内。",
+    L0_CUSTOM_SHELL: "指定了自定义 shell，无法按默认宿主规则确认只读。",
+    L0_COMMAND_FORM_UNSUPPORTED: "命令形式不在可验证的只读范围内。",
+    L0_COMMAND_NOT_RECOGNIZED: "未能确认命令入口、参数或其行为是只读。纯查询不要为此创建无关任务。",
+  }[issue] || "未获得该会话的免任务读取资格。";
+  return new Error(`当前 Session 无活跃任务（TASKCENTER_NO_ACTIVE_TASK）。真实 Hook 身份：${JSON.stringify({ session_id: sessionId, workspace })}。\n该操作不满足 L0 确定性只读规则。${issue ? `[${issue}] ` : ""}${explanation}`);
 }
 
 async function prepareCurrentTask() {
