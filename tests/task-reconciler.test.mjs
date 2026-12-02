@@ -151,7 +151,7 @@ test("计划中历史任务即使来源静默也保留待确认，不凭任务�
   }
 });
 
-test("缺失会话可归档终态，但待补证据任务保持可见且验收状态不变", async () => {
+test("缺失会话静默不足一小时的终态与待补证任务保持可见且验收状态不变", async () => {
   for (const status of ["planned", "blocked", "done_claimed", "verified", "cancelled"]) {
     await resetLedger();
     recordTaskEvent({ type: "session.register", session_id: "owner", agent: "codex" });
@@ -164,7 +164,7 @@ test("缺失会话可归档终态，但待补证据任务保持可见且验收�
       throw Object.assign(new Error("cleared"), { code: "CODEX_SESSION_NOT_FOUND" });
     } });
     const after = loadTasks()[0];
-    assert.equal(Boolean(after.archivedAt), status === "cancelled", status); assert.equal(after.status, status);
+    assert.equal(Boolean(after.archivedAt), false, status); assert.equal(after.status, status);
     assert.equal(after.acceptanceStatus, before.acceptanceStatus); assert.equal(after.verificationStatus, before.verificationStatus);
   }
 });

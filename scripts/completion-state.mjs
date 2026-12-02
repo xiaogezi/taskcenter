@@ -299,10 +299,14 @@ export function computeCompletionReadiness(task, subject = task.currentSubject |
   if (task.blocker) reasons.push("task_blocked");
   if (["standard", "strict"].includes(task.workflowProfile) && !currentSubject) reasons.push("current_subject_missing");
   const results = latestBy(task.requirementResults || [], "requirement_id");
+  const lightweight = task.workflowProfile === "fast" && task.status === "done_claimed" && !task.blocker
+    && [...(task.requirementResults || []), ...(task.verificationClaims || [])].every(item => item.status !== "failed")
+    && [...(task.evidence || []), ...(task.changedFiles || [])].some(item => typeof item === "string" && item.trim());
   for (const requirement of criteria(task)) {
     if (!requirement.required) continue;
     const result = results.get(requirement.id);
     if (!result || !["passed", "not_applicable"].includes(result.status)) {
+      if (lightweight && result?.status !== "failed") continue;
       (result?.status === "failed" ? failedRequirements : missingRequirements).push(requirement.id);
       reasons.push(result?.status === "failed" ? "acceptance_criterion_failed" : "acceptance_criterion_pending");
     } else if (!sameContract(result, task) || (result.subject_ref && currentSubject && !sameSubject(result.subject_ref, currentSubject))) {

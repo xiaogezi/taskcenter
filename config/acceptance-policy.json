@@ -1,4 +1,8 @@
 {
   "auto_accept_ready": true,
-  "ended_session_threshold_ms": 300000
+  "ended_session_threshold_ms": 300000,
+  "auto_archive_missing_session": true,
+  "missing_session_archive_ms": 3600000,
+  "auto_archive_stale_inactive": true,
+  "stale_inactive_archive_ms": 604800000
 }

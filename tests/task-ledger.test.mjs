@@ -3552,7 +3552,7 @@ test("显式释放等待任务：原会话继续 B，另一会话接续 A，旧�
   const { runReconciliation } = await import("../scripts/task-reconciler.mjs");
   let sourceInspected = false;
   await runReconciliation({ maintenancePath, inspectSession: async () => { sourceInspected = true; throw new Error("fixture unavailable"); } });
-  assert.equal(sourceInspected, false);
+  assert.equal(sourceInspected, true); // 方案 A 可核对已释放会话是否缺失；读取失败仍不改任务。
   assert.equal((await details()).lastEventId, parked.lastEventId);
 
   assert.equal((await post("/task-events", taskB)).status, 201);

@@ -1,6 +1,7 @@
 import { eventFingerprint, idempotentEventFields } from "./task-event-identity.mjs";
 import { eventStore } from "./task-event-store.mjs";
 import { autoAcceptanceEvent, readAcceptancePolicy } from "./acceptance-policy.mjs";
+import { autoArchiveReason } from "./task-auto-archive.mjs";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -1250,6 +1251,8 @@ function normalizeEvent(input, current = null, legacyText = false) {
     estimated_effort_ms: normalizePositiveInteger(input.estimated_effort_ms),
     estimate_reason: cleanText(input.estimate_reason, 1_000),
     archived_at: cleanText(input.archived_at, 80),
+    ...(input.archive_reason ? { archive_reason: cleanText(input.archive_reason, 80) } : {}),
+    ...(input.auto_archive_id ? { auto_archive_id: cleanText(input.auto_archive_id, 120) } : {}),
     superseded_by: cleanText(input.superseded_by, 200),
     review_reason: content(input.review_reason, 1_000),
     reviewed_at: cleanText(input.reviewed_at, 80),
@@ -1301,7 +1304,7 @@ function normalizeEvent(input, current = null, legacyText = false) {
 function applyEvent(current, event) {
   if (event.type === "task.execution_reconciled") {
     const observation = event.execution_observation;
-    if (!current || (!activeTaskStatuses.has(current.status) && !(taskSessionAgent(current) === "codex" && observation?.basis === "session_missing" && ["done_claimed", "verified", "cancelled"].includes(current.status)))
+    if (!current || (!activeTaskStatuses.has(current.status) && !event.auto_archive_id && !(taskSessionAgent(current) === "codex" && observation?.basis === "session_missing" && ["done_claimed", "verified", "cancelled"].includes(current.status)))
       || !["execution_unconfirmed", "recovery_pending"].includes(observation?.state)
       || !observation.basis || !observation.next_action) throw new TaskLedgerError(400, "执行对账事实无效。");
     const runs = (current.runs || []).map(run => observation.terminal && !run.ended_at
@@ -1314,12 +1317,17 @@ function applyEvent(current, event) {
     const inactiveOwner = observation.basis === "owner_inactive" && inactiveOwnerArchiveReady(current, observation.terminal, Date.parse(event.created_at));
     const manualArchive = observation.basis === "manual_archive" && event.event_id.startsWith("manual-") && current.status === "in_progress" && Boolean(observation.terminal)
       && Date.parse(observation.terminal.at) >= Date.parse(current.runs?.at(-1)?.started_at || current.activeStartedAt || current.createdAt);
-    if (event.archived_at && ((!missingOwner && !inactiveOwner && !manualArchive) || event.archived_at === "__UNARCHIVE__"
+    const automatic = event.auto_archive_id && event.auto_archive_id === event.event_id && event.event_id.startsWith("auto-archive-")
+      && autoArchiveReason(current, { policy: readAcceptancePolicy(), now: Date.parse(event.created_at), sessionMissing: observation.basis === "session_missing" }) === event.archive_reason;
+    if (event.auto_archive_id && !automatic) throw new TaskLedgerError(409, "自动归档资格已变化。");
+    if (event.archived_at && !automatic && ((!missingOwner && !inactiveOwner && !manualArchive) || event.archived_at === "__UNARCHIVE__"
       || (!manualArchive && !(Date.parse(event.created_at) - Date.parse(current.updatedAt || current.createdAt) >= 300_000))
       || current.cliRuns?.some(run => run.status === "active"))) throw new TaskLedgerError(409, "孤儿归档需要持久承载失效事实、静默期及无活跃CLI。");
     const next = { ...current, runs, executionReconciliation: { ...observation, event_id: event.event_id, observed_at: event.created_at }, updatedAt: event.created_at, lastEventId: event.event_id };
     if (event.archived_at) {
       next.archivedAt = event.archived_at;
+      next.archiveReason = event.archive_reason || observation.basis;
+      next.autoArchiveId = event.auto_archive_id || "";
       const detached = withRunClosed({ ...next, sessionDetachedAt: current.sessionDetachedAt || event.created_at }, event, event.created_at, "session_detached");
       return withCompletionState(applyTimingTransition(current, current, detached, event, event.created_at));
     }
@@ -1441,6 +1449,8 @@ function applyEvent(current, event) {
     estimatedEffortMs: event.estimated_effort_ms ?? base.estimatedEffortMs,
     estimateReason: event.estimate_reason || base.estimateReason || "",
     archivedAt: event.archived_at === "__UNARCHIVE__" ? "" : (event.archived_at || base.archivedAt || ""),
+    archiveReason: event.archived_at === "__UNARCHIVE__" ? "" : (base.archiveReason || ""),
+    autoArchiveId: event.archived_at === "__UNARCHIVE__" ? "" : (base.autoArchiveId || ""),
     supersededBy: event.superseded_by || base.supersededBy,
     supersededAt: event.superseded_by ? now : (base.supersededAt || ""),
     actualAt: event.status === "in_progress"

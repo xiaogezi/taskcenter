@@ -4,6 +4,9 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 方案 A：fast/standard 与 legacy 未收口任务可在会话缺失一小时或无活动七天后自动归档，保留状态、契约和证据，保护 strict 与活跃执行；存量工具支持先预览后归档和按标记批量取消归档。
+- fast 有 evidence 或 changedFiles 且无阻塞、失败时允许轻量收尾，不代填验收结果，不放宽 standard/strict 或显式验证计划。
+
 - 修复待补证列表的长说明撑宽状态列、挤出任务名称的问题；说明按限定宽度完整换行。
 
 - fast/standard 任务按已授权策略在证据就绪后自动验收，支持关闭和批量撤销；strict 保留人工验收。看板增加验收、必填原因驳回和本页批量验收入口，保留来源与版本审计。

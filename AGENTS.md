@@ -27,6 +27,8 @@ One registered Codex Session carries one execution target at a time. Once it clo
 
 同一授权交付中的实现、部署与冒烟可作为同一任务的计划步骤和验收条件；后续另行授权或目标变化时再登记独立任务。存量补证回填原任务；ready 的 fast/standard 按策略自动收口，strict 或人工驳回的同版本任务由人工处理。
 
+方案 A：fast/standard（含无 profile 的 legacy）未收口任务，确认会话缺失并静默一小时，或会话存在但无活动七天时可按配置自动归档；strict、busy、活跃 CLI 和维护进程受保护，存在的 blocked 会话任务不因久置归档。归档仅退出主工作区，保留状态、契约、证据与缺项；事件带专属标记和原因，可批量取消归档，取消后重新计时。fast 声明完成、有实际 evidence/changedFiles、无 blocker 或失败项时可跳过未逐项报告的验收条件；不代填 passed、不跳过显式验证计划，不放宽 standard/strict。
+
 Before changing project files in an MCP-enabled session:
 
 1. Prefer `taskcenter_task_begin` to register the real Session and create the task in one call. Existing clients may call `taskcenter_session_register` followed by `taskcenter_task_create`.

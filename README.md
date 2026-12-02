@@ -338,11 +338,17 @@ Apache License 2.0。参见 [LICENSE](LICENSE)。
 
 fast 既有契约允许无 Subject；此时验收保留空 Subject 并绑定任务与契约版本，不能把它解读为已核验某个 Git/产物版本。standard/strict 的 Subject 要求不变。独立证据调用省略 Subject 时绑定任务当前值，显式旧 revision/Subject 仍保留旧绑定，绝对本地路径仍不能作为 standard/strict 的唯一可移植证据。
 
+fast 的轻量收尾：仅当 `done_claimed`、无 blocker、无失败验收/验证项，且有非空 `evidence` 或 `changedFiles` 时，未逐项报告的验收条件不阻塞就绪。原验收项不会被伪造为 passed；已报告的过期证据、显式 required 验证计划仍按原规则核验。standard/strict 完全不变。
+
 任务行和详情可“验收通过”或“驳回”（必须填写原因），独立待验收桶可批量验收本页就绪任务。人工操作经本机 Control API 来源/确认标记校验，复用通用验收事件和 Workspace Policy，来源 `human`。每项携带预览的 Subject 与契约版本，过期项拒绝并单独报告。详情显示验收来源与身份，证据页保留完整验收记录。驳回保留执行/证据事实、进入维护待处置，可重新处理或明确人工验收；同 Subject+契约的后续报告不会覆盖驳回。
 
 执行者可在 `taskcenter_task_close` 使用 `close_all_requirements: { status: "passed" | "failed", evidence_refs: ["可追溯证据引用"], note?: "说明" }` 明确报告全部 required 验收项，共享证据引用。逐项 `close_requirements` 优先；可选项不代填，未提供该参数时不推定通过，无证据拒绝批量声明。验证计划仍须提交实际 Verification Claim。迟到证据与契约修订规则不变。
 
 确定性对账核实宿主会话已经结束后，在策略 `ended_session_threshold_ms`（默认五分钟）之后标记执行待确认并提供原契约内恢复/收尾的下一步；不因任务陈旧就取消或伪造完成，忙碌会话、活跃 CLI 和维护宿主继续受保护。
+
+方案 A 的自动归档由同一配置控制：`auto_archive_missing_session=true` / `missing_session_archive_ms=3600000`，`auto_archive_stale_inactive=true` / `stale_inactive_archive_ms=604800000`。仅作用于 fast/standard 和无 profile 的 legacy 未收口任务，strict 永不自动归档。会话缺失须有持久 `session_missing` 观测，从首次观测与最近任务更新的较晚者等待一小时；存在会话的 planned/in_progress/执行待确认/done_claimed 连续七天无更新、无 blocker 才归档，blocked 保留。busy、活跃 CLI、存活维护进程与不可确认的读取失败均保护。非 Codex 客户端缺少实时状态适配时保守保留，不能推断为空闲。
+
+归档只从主工作区退场，原状态、契约、证据和缺项不变，不写 done_claimed/accepted。事件和投影带 `archive_reason` / `archiveReason`（session_deleted 或 stale_inactive）及 `auto_archive_id` / `autoArchiveId`。按 ID 可查询归档任务，已有恢复入口仍适用；人工或批量取消归档更新计时，至少重新经过静默窗口。关闭新增开关停止相应新策略（老版本配置缺省关闭），原有终态孤儿处理保留，strict 仍受保护。
 
 一次性存量处理通过运行中 Control API 串行落账，不另起写账本进程。先预览并保存计划，再执行；计划变化会拒绝，每项执行时再次核对绑定。过期且已结束的会话任务仅列出供人工确认，不自动取消。可在部署前用 `--offline --dry-run` 只读核对本地基线。
 
@@ -352,3 +358,12 @@ node scripts/task-backlog.mjs --execute --plan /tmp/taskcenter-backlog-plan.json
 ```
 
 批量撤销自动验收（维护者显式执行）：重新 dry-run 保存计划后，以 `--revoke-auto --execute --plan /tmp/taskcenter-backlog-plan.json` 执行。仅撤销当前仍由 `taskcenter-auto-accept` 验收的任务，追加 rejected 记录保留审计，不删除历史，不影响人工验收；同版本不会自动反弹。处理计数、来源和耗时写入现有 `data/task-reconcile.jsonl`，不记录正文。命令缺省输出摘要，`--full` 可查看逐项绑定/结果。
+
+存量归档与撤销仍复用同一预览计划：输出分别列出 `auto_accept_count`、`archive_count` / `archive_reasons`、`unarchive_count`，就绪自动收口候选不计入归档，也不被后台提前归档。先执行默认的 accept_ready，优先收口已有证据的 fast；再重新预览并执行 archive_stale。每次执行前重算计划，并逐项复核会话/维护进程及最后事件；不匹配时拒绝，不重放未知结果。撤销仅针对仍有自动归档标记的任务，不碰人工归档，恢复冲突单项报告。
+
+```sh
+node scripts/task-backlog.mjs --dry-run --plan /tmp/taskcenter-archive-plan.json
+node scripts/task-backlog.mjs --archive-stale --execute --plan /tmp/taskcenter-archive-plan.json
+node scripts/task-backlog.mjs --dry-run --plan /tmp/taskcenter-unarchive-plan.json
+node scripts/task-backlog.mjs --unarchive-auto --execute --plan /tmp/taskcenter-unarchive-plan.json
+```

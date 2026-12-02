@@ -6,7 +6,7 @@ export const idempotentEventFields = [
   "agent", "provider", "model", "workspace", "project_id", "title", "goal", "status", "priority",
   "plan", "current_step", "next_action", "blocker", "acceptance_criteria", "changed_files",
   "tests", "evidence", "assumptions", "risks", "tradeoffs", "open_questions", "retrospective",
-  "expected_at", "archived_at", "superseded_by", "review_reason", "reviewed_at", "tool_name",
+  "expected_at", "archived_at", "archive_reason", "auto_archive_id", "superseded_by", "review_reason", "reviewed_at", "tool_name",
   "due_at", "estimated_effort_ms", "estimate_reason",
   "tool_use_id",
   "producer_contract_revision",
