@@ -5,7 +5,6 @@ import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { updatePilotIntent } from "../scripts/context-management-pilot.mjs";
 import { inspectSessionState } from "../scripts/session-cli.mjs";
 import { inspectSessionStateAsync } from "../scripts/harnesses/codex-session.mjs";
 
@@ -135,8 +134,6 @@ test("退休执行入口返回 404，服务启动和等待不修改历史队列�
   const pilotEventsPath = join(fixture.directory, "pilot-events.jsonl");
   const intentId = "019f0000-0000-7000-8000-000000000006";
   await writeFile(pilotEventsPath, JSON.stringify({ type: "context_management.intent", intent_id: intentId, request_id: intentId, project_id: "atlas", workspace: fixture.projectDirectory, action: "enable", status: "pending", occurred_at: "2026-09-08T00:00:00.000Z" }) + "\n");
-  updatePilotIntent(pilotEventsPath, intentId, "processing");
-  updatePilotIntent(pilotEventsPath, intentId, "succeeded", { observed_state: "enabled" });
   await writeFile(fixture.dispatchesPath, JSON.stringify([{ id: "legacy-pilot-dispatch", pilotIntentId: intentId, status: "queued", error: "", updatedAt: "2026-09-08T00:00:00.000Z" }]));
   const beforeDispatches = await readFile(fixture.dispatchesPath, "utf8");
   const beforePilot = await readFile(pilotEventsPath, "utf8");
@@ -163,12 +160,12 @@ test("退休执行入口返回 404，服务启动和等待不修改历史队列�
   context.after(() => child.kill("SIGTERM"));
   await waitForReady(child);
   const events = (await readFile(pilotEventsPath, "utf8")).trim().split("\n").map(JSON.parse);
-  assert.equal(events.at(-1).status, "succeeded");
+  assert.equal(events.at(-1).status, "pending");
   assert.equal(await readFile(fixture.dispatchesPath, "utf8"), beforeDispatches);
-  for (const path of ["/dispatch", "/dispatches/legacy-pilot-dispatch/cancel", "/context-management-pilots/intents", "/reflections/reflection-evidence-gap/execute"]) {
+  for (const path of ["/context-management-pilots/trials", `/context-management-pilots/intents/${intentId}/result`, "/reflections/run", "/reflections/item/actions", "/dispatch", "/dispatches/legacy-pilot-dispatch/cancel", "/context-management-pilots/intents", "/reflections/reflection-evidence-gap/execute"]) {
     assert.equal((await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: actionHeaders(), body: "{}" })).status, 404);
   }
-  assert.equal((await fetch(`http://127.0.0.1:${port}/routing/model-catalog`)).status, 404);
+  for (const path of ["/context-management-pilots", "/reflections", "/routing/model-catalog"]) assert.equal((await fetch(`http://127.0.0.1:${port}${path}`)).status, 404);
   await new Promise(resolve => setTimeout(resolve, 5_100));
   assert.equal(await readFile(fixture.dispatchesPath, "utf8"), beforeDispatches);
   assert.equal(await readFile(pilotEventsPath, "utf8"), beforePilot);

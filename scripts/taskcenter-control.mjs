@@ -447,6 +447,8 @@ async function validateCandidateRelease(release) {
   }
   writeJson(resolve(candidateData, "session-selection.json"), { mode: "allowlist", threadIds: [] });
   writeJson(resolve(candidateData, "session-merges.json"), []);
+  writeJson(resolve(candidateRuntime, "acceptance-policy.json"), JSON.parse(readFileSync(
+    process.env.TASKCENTER_ACCEPTANCE_POLICY_PATH || resolve(projectRoot, "config/acceptance-policy.json"), "utf8")));
 
   const webPort = await allocatePort();
   let controlPort = await allocatePort();

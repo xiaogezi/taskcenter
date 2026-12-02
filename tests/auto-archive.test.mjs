@@ -140,8 +140,8 @@ test("存量archive_stale先只读预览，计划与活跃事实变化拒绝，u
 
 test("归档策略字段校验，旧配置默认不启用新归档", () => {
   reset();
-  setPolicy({ ...policy, stale_inactive_archive_ms: -1 }); assert.throws(readAcceptancePolicy, /archive policy/);
-  setPolicy({ ...policy, auto_archive_missing_session: "true" }); assert.throws(readAcceptancePolicy, /archive policy/);
+  setPolicy({ ...policy, stale_inactive_archive_ms: -1 }); assert.throws(readAcceptancePolicy, /策略/);
+  setPolicy({ ...policy, auto_archive_missing_session: "true" }); assert.throws(readAcceptancePolicy, /策略/);
   setPolicy({ auto_accept_ready: true, ended_session_threshold_ms: 300000 });
   assert.equal(readAcceptancePolicy().auto_archive_missing_session, false);
 });

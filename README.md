@@ -16,7 +16,7 @@ AI 页面提供“立即主动处理”：无需任务 ID，仅排队新的明�
 
 AI 辅助以推进契约内交付为目标：`taskcenter_task_prepare`、任务写入回包和指定任务的摘要查询返回 `agent_guidance`。规则立即提供契约补齐、阻塞恢复、已有验证复用及 Subject 绑定修复步骤；已有 AI 结果只在快照一致且输出有效时作为补充，读取受限日志尾部，不启动或等待模型。Agent 自行执行授权范围内的动作，完成后通过原有任务与证据接口记录事实。响应过大时保留首个规则动作，其余通过 continuation 读取。`/ai` 展示推进建议和任务后续账本事实，明确不把任务变化等同于建议采纳，不替代独立验收。CLI、日志缺失或旧结果不阻塞主线，且不能把缺少完成登记当成停工理由。
 
-「AI 行为」页面 `/ai` 默认展示自主治理。`config/ai-governance.json / automatic.enabled` 启用受管理的独立观察器：按配置范围筛选明确阻塞与验证失败，正常进度、回合结束、执行待确认和单纯缺证据均本地处理且不调用模型；仅对符合条件的异常由 Jev 判断是否需要参与，Claude/DeepSeek 分析证据或阻塞；Jev 未配置或失败时由 DeepSeek 自主判断。无需手动输入任务 ID，手动分析保留在折叠入口。分析快照只含受限任务字段与已登记证据摘要，不读取会话正文、文件或完整日志；本机路径隐去，疑似密钥拒绝发送。分析 CLI 禁用工具、MCP、项目上下文与会话持久化，超时 120 秒；维护 CLI 则使用工具和现有 Hook，单次执行最长十分钟。自动推理并发一，同一异常信号跨恢复与重启持久去重，普通进度、Subject 与观察时间变化不触发重分析；新异常每任务间隔至少一分钟。推理失败返回规则检查且不定时重试，五分钟通道冷却仅限制其他新异常调用；规则结果也可进入行动队列。确定性对账独立于 AI CLI：服务启动和低频扫描自动核对未归档任务，复用本地 Codex 回合结束事实收口 Run；正在运行的维护宿主不被误收口，缺少会话或运行证据时登记恢复动作，不凭时间推断完成或取消。只有当前 Run 的版本证据满足原契约才补齐 done_claimed，独立验收保持不变。逐条扫描让出事件循环，不等待模型。
+「后台日志 / AI 行为」诊断页面 `/ai` 默认展示自主治理。`config/ai-governance.json / automatic.enabled` 启用受管理的独立观察器：按配置范围筛选明确阻塞与验证失败，正常进度、回合结束、执行待确认和单纯缺证据均本地处理且不调用模型；仅对符合条件的异常由 Jev 判断是否需要参与，Claude/DeepSeek 分析证据或阻塞；Jev 未配置或失败时由 DeepSeek 自主判断。无需手动输入任务 ID，手动分析保留在折叠入口。分析快照只含受限任务字段与已登记证据摘要，不读取会话正文、文件或完整日志；本机路径隐去，疑似密钥拒绝发送。分析 CLI 禁用工具、MCP、项目上下文与会话持久化，超时 120 秒；维护 CLI 则使用工具和现有 Hook，单次执行最长十分钟。自动推理并发一，同一异常信号跨恢复与重启持久去重，普通进度、Subject 与观察时间变化不触发重分析；新异常每任务间隔至少一分钟。推理失败返回规则检查且不定时重试，五分钟通道冷却仅限制其他新异常调用；规则结果也可进入行动队列。确定性对账独立于 AI CLI：服务启动和低频扫描自动核对未归档任务，复用本地 Codex 回合结束事实收口 Run；正在运行的维护宿主不被误收口，缺少会话或运行证据时登记恢复动作，不凭时间推断完成或取消。只有当前 Run 的版本证据满足原契约才补齐 done_claimed，独立验收保持不变。逐条扫描让出事件循环，不等待模型。
 
 治理行为写入 `data/ai-activity.jsonl`（可通过 `TASKCENTER_AI_ACTIVITY_PATH` 隔离）；Jev 观察从 `TASKCENTER_JEV_RUNTIME_DIR/events.jsonl` 及上一轮日志读取。`GET /ai/activity`、`GET /ai/snapshot` 与受同源人工动作校验的 `POST /ai/analyze` 是工作台入口。自主处置逐条写入 `data/task-reconcile.jsonl`，对应任务事件持久化运行依据和恢复动作，`/ai` 展示实际动作、结果及失败原因。任务页将执行待确认从执行中分开统计。页面仅展示平台已有记录，不暴露模型内部思维；未记录的用量和原因明确显示未知，历史保留范围遵循原来源，不重放旧任务。
 
@@ -56,13 +56,12 @@ TaskCenter 只读访问：
 
 TaskCenter 不读取 `~/.codex/auth.json`、API Key、Cookie 或其他认证材料，不会修改 Codex 会话，也不会将聊天内容上传到远端。项目默认只监听本机地址，不支持未经重新设计的数据脱敏、多用户鉴权和远程部署。
 
-Session 内容采用 fail-closed 白名单：缺少 `data/session-selection.json`、配置损坏或白名单为空时，不读取任何 JSONL 正文。候选列表只从允许的本机索引和文件名读取 Session ID、标题与文件时间，便于人工勾选；未入白名单的消息、cwd 和摘要不会进入 dashboard 或反思输入。旧 `all` / `selected` 配置只迁移其中显式列出的 `threadIds`，不会把隐式 `all` 扩大为全量读取。
+Session 内容采用 fail-closed 白名单：缺少 `data/session-selection.json`、配置损坏或白名单为空时，不读取任何 JSONL 正文。候选列表只从允许的本机索引和文件名读取 Session ID、标题与文件时间；未入白名单的消息、cwd 和摘要不会进入 dashboard。旧 `all` / `selected` 配置只迁移其中显式列出的 `threadIds`，不会把隐式 `all` 扩大为全量读取。
 
-页面中的两套白名单职责独立：“读取白名单”决定哪些本机 Session JSONL 可以进入同步与反思；“门禁豁免”决定哪些 Session 在非只读工具调用前无需登记活跃任务。门禁豁免默认关闭、按 Session 显式配置；打开“门禁豁免”后，每个精确 Session 都可一键“加入豁免”或“退出豁免”，操作立即生效且不会覆盖其他 Session。豁免只跳过任务登记检查，不跳过交互式进程和命令形态等安全检查。
+两套白名单职责独立：本地 `data/session-selection.json` 的“读取白名单”决定哪些 Session JSONL 可以进入同步，设置页不再提供编辑入口；“门禁豁免”决定哪些 Session 在非只读工具调用前无需登记活跃任务。门禁豁免默认关闭、按 Session 显式配置；打开“门禁豁免”后，每个精确 Session 都可一键“加入豁免”或“退出豁免”，操作立即生效且不会覆盖其他 Session。豁免只跳过任务登记检查，不跳过交互式进程和命令形态等安全检查。
 
-“改进建议”从聚合结果与本地任务账本识别证据缺口、阻塞、逾期和返工，仅生成建议并保存接受/拒绝决定。接受建议不创建或启动 Agent；历史执行记录保留最后观察状态，新版本不继续投递旧队列。
 
-估时用于校准计划，不作为完成判定。`dueAt` 表示显式交付截止，`estimatedEffortMs` 表示预计有效执行工时；TaskCenter 分别记录墙钟耗时、`in_progress` 有效工时和 `blocked` 等待时间，并保留每次调整的旧值、原因和时间。Hook 只在显式交付截止逾期或有效工时超预估后提供一次幂等反馈，要求区分范围变化、依赖阻塞与执行偏差，再调整估时或拆分任务。旧 `expectedAt` 只作为历史预计完成时间保留，用于估时校准，不会自动升级为 `dueAt` 或触发交付逾期。旧任务没有状态分段证据时会显示“有效工时未知”，不会把创建至今的累计时间伪装成执行工时。反思只聚合有效工时偏差、阻塞占比和显式交付延期等校准指标，不自动延期，也不因超时判定任务失败。
+估时用于校准计划，不作为完成判定。`dueAt` 表示显式交付截止，`estimatedEffortMs` 表示预计有效执行工时；TaskCenter 分别记录墙钟耗时、`in_progress` 有效工时和 `blocked` 等待时间，并保留每次调整的旧值、原因和时间。Hook 只在显式交付截止逾期或有效工时超预估后提供一次幂等反馈，要求区分范围变化、依赖阻塞与执行偏差，再调整估时或拆分任务。旧 `expectedAt` 只作为历史预计完成时间保留，用于估时校准，不会自动升级为 `dueAt` 或触发交付逾期。旧任务没有状态分段证据时会显示“有效工时未知”，不会把创建至今的累计时间伪装成执行工时。
 
 Hook 是有限的任务生命周期守卫，不是操作系统安全沙箱。Codex 的 `write_stdin` 不会再次触发 `PreToolUse`，TaskCenter 会拒绝已知的 stdin 交互式 shell/REPL 启动形态，但无法证明任意命令都不会转为长期进程；需要强安全边界时必须使用 Codex sandbox、最小文件权限和隔离运行环境。
 
@@ -79,7 +78,7 @@ npm run dev:live
 
 打开 <http://localhost:3000>。`dev:live` 同时启动页面、Codex 会话监听器，以及只监听 `127.0.0.1:3001` 的本地控制服务。
 
-首次启动时白名单为空。打开“会话白名单”，勾选允许读取的 Session 并保存，再执行同步。空白名单只产生本机“待配置”提示，不创建任务，也不能派发给 Agent；保存非空白名单后提示自动消失。需要复盘时在“数据反思与改进提案”区域运行反思；只有 Agent 改进提案在采纳后才会选择已有 Session 或新建独立 Session、自动建任务并派发。Agent 声明完成后可直接点击“再次反思验证效果”。
+首次启动时内容读取白名单为空，不读取会话正文。需要同步指定会话时，由本机维护者显式维护 `data/session-selection.json` 中的 `mode: "allowlist"` 和 `threadIds`；保存后在设置页执行“立即同步”。门禁豁免白名单可在设置页高级区域单独管理。
 
 如需后台启停，可以在 macOS、Linux、WSL2 或 PowerShell 中使用同一组命令：
 
@@ -231,7 +230,6 @@ TaskCenter Core 不依赖 Codex、Context Agent、OCR、GitHub/GitLab、Worktree
 
 TaskCenter 是执行合同、运行状态、验证、Review、验收的权威来源。ProjectContext 管理项目事实、决策、待审核知识与跨 Session 上下文，其语义任务用于组织上下文，不应替代 TaskCenter 的执行状态。现有 `scripts/context-bridge.mjs` 与 completion adapter 已承载映射和 Completion Packet 投递；这是已有能力，而非新增桥接。
 
-设置页的 Astra `context_management` 试点区按 TaskCenter 实际登记的 project/workspace 逐项读取项目级 `.codex/config.toml`，展示采集时间、仅新任务生效边界，以及启用后连续三个、带资格证据的自然长 Astra 任务指标。缺失、不可读或存在歧义时保持 `unknown`，不会推断成停用。启用、停用和刷新只写入 append-only intent 并唤醒现有 DevWorkbench 主脑；TaskCenter 不直接修改外部项目或 `~/.codex`。停用对当前任务属于软回退，关闭项目配置并新建 Astra 任务后才完成硬回退。目标项目以 TaskCenter MCP/Hook 协议向本机 `POST /context-management-pilots/intents/:intentId/result` 回写结果，并可用 `POST /context-management-pilots/trials` 提交试点证据。
 
 后续整合优先复用稳定 task/context 关联和摘要投递，避免 Agent 手动维护两套执行状态。Context 投递失败保留 TaskCenter 已落账事实并走补偿，不能回滚或伪造验收。现有 Context 语义任务和生命周期适配仍保留；删除重复接口或迁移状态机需要独立设计与兼容性验证。
 
@@ -334,7 +332,7 @@ Apache License 2.0。参见 [LICENSE](LICENSE)。
 
 ### 就绪自动收口与积压治理
 
-`config/acceptance-policy.json` 的 `auto_accept_ready` 默认开启。fast/standard 在 close、report 或补交验收/验证证据后，只有现有 `computeCompletionReadiness().ready` 为 true 才由平台追加 `acceptance.accepted`；strict 仍需人工验收。来源为 `task_platform`，身份为 `taskcenter-auto-accept`，记录当前 Subject 与契约版本，同一绑定只自动验收一次。Workspace Policy 的来源/身份限制继续生效。关闭开关并受控部署即可恢复只就绪、不自动验收的行为；也可由部署环境显式指定 `TASKCENTER_ACCEPTANCE_POLICY_PATH`。
+`config/acceptance-policy.json` 的 `auto_accept_ready` 默认开启。fast/standard 在 close、report 或补交验收/验证证据后，只有现有 `computeCompletionReadiness().ready` 为 true 才由平台追加 `acceptance.accepted`；strict 仍需人工验收。来源为 `task_platform`，身份为 `taskcenter-auto-accept`，记录当前 Subject 与契约版本，同一绑定只自动验收一次。Workspace Policy 的来源/身份限制继续生效。在设置页关闭开关即可恢复只就绪、不自动验收的行为；也可由部署环境显式指定 `TASKCENTER_ACCEPTANCE_POLICY_PATH`。
 
 fast 既有契约允许无 Subject；此时验收保留空 Subject 并绑定任务与契约版本，不能把它解读为已核验某个 Git/产物版本。standard/strict 的 Subject 要求不变。独立证据调用省略 Subject 时绑定任务当前值，显式旧 revision/Subject 仍保留旧绑定，绝对本地路径仍不能作为 standard/strict 的唯一可移植证据。
 
@@ -388,3 +386,5 @@ node scripts/task-event-retention.mjs --archive-tool-calls --vacuum
 仅删除归档时间早于截止点的任务的 SQLite `tool.call` 行和关联详情，核心事件不删、ledger 聚合计数不改。先生成 `data/archives/tool-calls-*.jsonl.gz`，逐批回读并核对 SHA-256 与总行数、fsync 后设为只读，再在同一事务中保留精简幂等身份并删除热记录，执行 incremental_vacuum。每行含 `seq`、`event` 及仍存在的 `detail`；gzip 为标准可读的多 member 文件。原始 append-only 日志继续作为完整重放依据；不能单独删除日志、冷文件或 SQLite 幂等身份。未提交的中断可能留下未被引用的只读冷文件，重试重新筛选，不删除核心事实。默认模式只清理工具详情；`--dry-run` 不执行删除或 VACUUM。输出候选/删除行数、核心事件数、冷文件和 SQLite 前后字节数。
 
 L0 支持纯搜索 `rg`/`grep`、进程查询 `pgrep`、macOS `scutil --proxy`（包括可信 RTK 包装），仍校验安装身份；Homebrew 全局 Codex 附带 rg 仅支持固定 arm64 安装路径并核对 OpenAI 签名，禁止 `rg --pre`/`--hostname-bin`、`scutil --set`、命令替换、重定向及未知复合写命令。
+
+设置页 `/settings` 合并本地服务和数据健康状态，提供立即同步、验收与归档策略配置，以及默认折叠的门禁豁免白名单。策略由 `GET /acceptance-policy` 读取、`POST /acceptance-policy` 经本地人工操作校验后原子保存；时长使用非负安全整数毫秒。正式服务写回项目 `config/acceptance-policy.json`（可用 `TASKCENTER_ACCEPTANCE_POLICY_PATH` 覆盖），隔离候选使用自身配置。设置即时作用于后续验收与对账，不改变 strict 和运行保护边界。退役的项目试点、改进建议页面与反思 API 已移除，历史数据保留。同步器仍遵守原有内容读取白名单，设置页不再提供该白名单编辑入口。

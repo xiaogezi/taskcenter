@@ -22,7 +22,7 @@ test("正式 release 从不可变源码运行但继续绑定正式数据目录",
   assert.equal(environment.TASKCENTER_WEB_MODE, "start");
   assert.equal(environment.TASKCENTER_TASK_LEDGER_PATH, "/taskcenter/data/task-ledger.json");
   assert.equal(environment.TASKCENTER_TASK_REUSE_DECISIONS_PATH, "/taskcenter/data/task-reuse-decisions.jsonl");
-  assert.equal(environment.TASKCENTER_CONTEXT_MANAGEMENT_PILOT_EVENTS_PATH, "/taskcenter/data/context-management-pilot-events.jsonl");
+  assert.equal(environment.TASKCENTER_ACCEPTANCE_POLICY_PATH, "/taskcenter/config/acceptance-policy.json");
   assert.equal(environment.TASKCENTER_DASHBOARD_PATH, "/taskcenter/data/dashboard.json");
   assert.equal(environment.TASKCENTER_USAGE_INDEX_PATH, "/taskcenter/runtime/usage-index.json");
   assert.equal(environment.TASKCENTER_USAGE_REPORT_PATH, "/taskcenter/runtime/usage-report.json");
@@ -47,7 +47,8 @@ test("候选 release 隔离 Codex、账本、runtime、端口并强制 dry-run",
     webMode: "start",
     webPort: 4100,
     controlPort: 4101,
-  }, { controllerRoot: "/taskcenter", baseEnvironment: { TASKCENTER_GATE_DENIALS_PATH: "/production/gate-denials.jsonl", TASKCENTER_AI_ACTIVITY_PATH: "/production/ai.jsonl", TASKCENTER_JEV_RUNTIME_DIR: "/production/jev" } });
+  }, { controllerRoot: "/taskcenter", baseEnvironment: { TASKCENTER_GATE_DENIALS_PATH: "/production/gate-denials.jsonl", TASKCENTER_AI_ACTIVITY_PATH: "/production/ai.jsonl", TASKCENTER_JEV_RUNTIME_DIR: "/production/jev", TASKCENTER_ACCEPTANCE_POLICY_PATH: "/production/policy.json" } });
+  assert.equal(environment.TASKCENTER_ACCEPTANCE_POLICY_PATH, "/candidate/runtime/acceptance-policy.json");
   assert.equal(environment.CODEX_HOME, "/candidate/codex");
   assert.equal(environment.TASKCENTER_SESSIONS_ROOT, "/candidate/codex/sessions");
   assert.equal(environment.TASKCENTER_TASK_LEDGER_PATH, "/candidate/data/task-ledger.json");

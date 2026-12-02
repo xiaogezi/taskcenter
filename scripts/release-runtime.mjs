@@ -24,11 +24,12 @@ export function buildReleaseEnvironment(config, options = {}) {
     TASKCENTER_SELECTION_PATH: join(dataRoot, "session-selection.json"),
     TASKCENTER_SESSION_SELECTION_PATH: join(dataRoot, "session-selection.json"),
     TASKCENTER_GATE_SESSION_ALLOWLIST_PATH: join(dataRoot, "gate-session-allowlist.json"),
-    TASKCENTER_REFLECTION_PROPOSALS_PATH: join(dataRoot, "reflection-proposals.json"),
     TASKCENTER_TASK_EVENTS_PATH: join(dataRoot, "task-events.jsonl"),
     TASKCENTER_EVENT_STORAGE: "sqlite-v1",
     TASKCENTER_AI_ACTIVITY_PATH: join(dataRoot, "ai-activity.jsonl"),
     TASKCENTER_AI_WORKSPACE: controllerRoot,
+    TASKCENTER_ACCEPTANCE_POLICY_PATH: config.candidateCodex ? join(runtimeRoot, "acceptance-policy.json")
+      : (options.baseEnvironment || process.env).TASKCENTER_ACCEPTANCE_POLICY_PATH || join(controllerRoot, "config", "acceptance-policy.json"),
     TASKCENTER_JEV_RUNTIME_DIR: config.candidateCodex ? join(runtimeRoot, "jev-pilot")
       : (options.baseEnvironment || process.env).TASKCENTER_JEV_RUNTIME_DIR || join(controllerRoot, ".local", "jev-pilot"),
     TASKCENTER_TASK_LEDGER_PATH: join(dataRoot, "task-ledger.json"),
@@ -40,7 +41,6 @@ export function buildReleaseEnvironment(config, options = {}) {
     TASKCENTER_SESSION_MERGES_PATH: join(dataRoot, "session-merges.json"),
     TASKCENTER_CONTEXT_TASK_MAP_PATH: join(dataRoot, "context-task-map.json"),
     TASKCENTER_CONTEXT_AUDIT_PATH: join(dataRoot, "context-sync-events.jsonl"),
-    TASKCENTER_CONTEXT_MANAGEMENT_PILOT_EVENTS_PATH: join(dataRoot, "context-management-pilot-events.jsonl"),
     TASKCENTER_SEED_PATH: join(sourceRoot, "data", "requirements.seed.json"),
     TASKCENTER_MODEL_RATES_PATH: join(sourceRoot, "config", "model-rates.json"),
     TASKCENTER_MCP_TOKEN_PATH: join(runtimeRoot, "mcp-token"),

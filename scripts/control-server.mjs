@@ -69,13 +69,6 @@ import {
   TaskReuseAdvisorError,
 } from "./task-reuse-advisor.mjs";
 import { syncContextCompletionFromUi, syncContextEvent } from "./context-bridge.mjs";
-import {
-  decideReflectionProposal,
-  emptyReflectionState,
-  generateReflection,
-  hydrateReflectionState,
-  reconcileReflectionSessionSelection,
-} from "./reflection-engine.mjs";
 import { normalizeSessionAllowlist, readSessionAllowlist, sessionIdPattern, updateSessionAllowlist } from "./session-allowlist.mjs";
 import { AiGovernanceError, readActivityPage, presentActivity, createGovernanceRunner, governanceSnapshot, agentGuidance } from "./ai-governance.mjs";
 import { recommendSessionLifecycle, machineHandoff } from "./session-lifecycle.mjs";
@@ -85,14 +78,7 @@ import { queryUsageReport } from "./usage-query.mjs";
 import { buildGovernanceMetrics, gateDenialSnapshot, recordGateDenial } from "./governance-metrics.mjs";
 import { evidenceFollowUp, occupiesSession, taskMatchesBucket, taskMatchesQuery, taskPresentation } from "../lib/task-workspace.mjs";
 import { enrichTaskWorkspaceEvent } from "../lib/git-workspace.mjs";
-import {
-  ContextManagementPilotError,
-  pilotEventsPath,
-  pilotSnapshot,
-  readPilotEvents,
-  recordPilotTrial,
-  updatePilotIntent,
-} from "./context-management-pilot.mjs";
+import { acceptancePolicyPath, readAcceptancePolicy, validateAcceptancePolicy } from "./acceptance-policy.mjs";
 
 const projectRoot = resolve(import.meta.dirname, "..");
 const dashboardPath = resolve(process.env.TASKCENTER_DASHBOARD_PATH || join(projectRoot, "data", "dashboard.json"));
@@ -102,7 +88,6 @@ const inboxDecisionsPath = resolve(process.env.TASKCENTER_INBOX_DECISIONS_PATH |
 const sessionSelectionPath = resolve(process.env.TASKCENTER_SESSION_SELECTION_PATH || join(projectRoot, "data", "session-selection.json"));
 const gateSessionAllowlistPath = resolve(process.env.TASKCENTER_GATE_SESSION_ALLOWLIST_PATH || join(projectRoot, "data", "gate-session-allowlist.json"));
 const localMcpTokenPath = resolve(process.env.TASKCENTER_MCP_TOKEN_PATH || join(projectRoot, ".local", "runtime", "mcp-token"));
-const reflectionProposalsPath = resolve(process.env.TASKCENTER_REFLECTION_PROPOSALS_PATH || join(projectRoot, "data", "reflection-proposals.json"));
 const contextAcceptanceToken = String(process.env.TASKCENTER_CONTEXT_ACCEPTANCE_TOKEN || "");
 const acceptanceToken = String(process.env.TASKCENTER_ACCEPTANCE_TOKEN || "");
 const watcherHeartbeatPath = resolve(process.env.TASKCENTER_WATCHER_HEARTBEAT_PATH || join(projectRoot, ".local", "runtime", "watcher-heartbeat.json"));
@@ -112,7 +97,6 @@ const gateDenialsPath = resolve(process.env.TASKCENTER_GATE_DENIALS_PATH || join
 const taskEventIndexPath = resolve(process.env.TASKCENTER_TASK_EVENT_INDEX_PATH || join(projectRoot, ".local", "runtime", "task-event-index.json"));
 const usageHealthPath = resolve(process.env.TASKCENTER_USAGE_HEALTH_PATH || join(projectRoot, ".local", "runtime", "usage-worker-health.json"));
 const governanceHealthPath = resolve(process.env.TASKCENTER_GOVERNANCE_HEALTH_PATH || join(projectRoot, ".local", "runtime", "governance-worker-health.json"));
-const contextManagementPilotPath = pilotEventsPath(projectRoot);
 const aiActivityPath = resolve(process.env.TASKCENTER_AI_ACTIVITY_PATH || join(projectRoot, "data", "ai-activity.jsonl"));
 const jevActivityPath = join(resolve(process.env.TASKCENTER_JEV_RUNTIME_DIR || join(projectRoot, ".local", "jev-pilot")), "events.jsonl");
 const aiGovernance = createGovernanceRunner({ path: aiActivityPath });
@@ -188,6 +172,19 @@ const server = createServer(async (request, response) => {
       const watcherHealthy = watcherFresh && heartbeat.refreshOk !== false && heartbeat.status !== "failed";
       const memory = process.memoryUsage();
       sendJson(response, 200, { ok: true, release: releaseInfo(), dryRun, syncing: Boolean(syncing), control: { uptimeSeconds: Math.round(process.uptime()), rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal, externalBytes: memory.external, arrayBuffersBytes: memory.arrayBuffers }, dashboard, ledger: { readable: inspectFile(taskLedgerPath).readable, eventsReadable: inspectFile(taskEventsPath).readable }, metrics: { usage: metricSnapshotStatus(usageReportPath, usageHealthPath, 120_000), governance: metricSnapshotStatus(governanceMetricsPath, governanceHealthPath, 15_000) }, watcher: { ...heartbeat, healthy: watcherHealthy } });
+      return;
+    }
+    if (request.method === "GET" && request.url === "/acceptance-policy") {
+      sendJson(response, 200, readAcceptancePolicy());
+      return;
+    }
+    if (request.method === "POST" && request.url === "/acceptance-policy") {
+      verifyManualTaskAction(request);
+      const body = await readJsonBody(request);
+      try { validateAcceptancePolicy(body); }
+      catch (error) { throw new TaskLedgerError(400, error.message); }
+      persistJsonObject(acceptancePolicyPath(), body);
+      sendJson(response, 200, readAcceptancePolicy());
       return;
     }
     if (request.method === "POST" && request.url === "/sync") {
@@ -367,26 +364,6 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, { ...readSnapshot(governanceMetricsPath, buildGovernanceMetrics({ usageReport: currentUsageReport() })), snapshotStatus: metricSnapshotStatus(governanceMetricsPath, governanceHealthPath, 15_000) });
       return;
     }
-    if (request.method === "GET" && request.url === "/context-management-pilots") {
-      sendJson(response, 200, pilotSnapshot({ registry: loadSessionRegistry(), sessionTitles: loadSessionTitles(), tasks: loadTasks(), usageReport: currentUsageReport(), events: readPilotEvents(contextManagementPilotPath) }));
-      return;
-    }
-    const pilotResultMatch = request.method === "POST" ? request.url?.match(/^\/context-management-pilots\/intents\/([0-9a-f-]{36})\/result$/i) : null;
-    if (pilotResultMatch) {
-      verifyTaskRequest(request);
-      const body = await readJsonBody(request);
-      if (!['succeeded', 'failed'].includes(body.status)) throw new ContextManagementPilotError(400, "项目回执必须是 succeeded 或 failed。");
-      const intent = updatePilotIntent(contextManagementPilotPath, pilotResultMatch[1], body.status, body);
-      sendJson(response, 200, { accepted: true, intent });
-      return;
-    }
-    if (request.method === "POST" && request.url === "/context-management-pilots/trials") {
-      verifyTaskRequest(request);
-      const body = await readJsonBody(request);
-      const report = recordPilotTrial(contextManagementPilotPath, body);
-      sendJson(response, 201, { accepted: true, report });
-      return;
-    }
     const lifecycleMatch = request.method === "GET" ? request.url?.match(/^\/session-lifecycle(?:\?session_id=([^&]+))?$/) : null;
     if (lifecycleMatch) {
       const sessionId = lifecycleMatch[1] ? decodeURIComponent(lifecycleMatch[1]) : "";
@@ -469,13 +446,6 @@ const server = createServer(async (request, response) => {
         updatedAt: new Date().toISOString(),
       });
       persistJsonObject(sessionSelectionPath, selection);
-      if (selection.threadIds.length > 0) {
-        cancelLegacyAllowlistSetupTasks();
-        persistJsonObject(
-          reflectionProposalsPath,
-          reconcileReflectionSessionSelection(loadReflectionState(), selection),
-        );
-      }
       const result = await syncNow();
       sendJson(response, 200, { ...result, selection });
       return;
@@ -677,45 +647,6 @@ const server = createServer(async (request, response) => {
       };
       const reuseDecisions = loadTaskReuseDecisions(decisionFilters);
       sendJson(response, 200, { decisions: reuseDecisions, summary: summarizeTaskReuseDecisions(reuseDecisions) });
-      return;
-    }
-    if (request.method === "GET" && request.url === "/reflections") {
-      const current = loadReflectionState();
-      const reconciled = reconcileReflectionSessionSelection(current, loadSessionSelection());
-      if (reconciled !== current) persistJsonObject(reflectionProposalsPath, reconciled);
-      sendJson(response, 200, hydrateReflectionState(reconciled, loadVisibleTasks(), dispatches));
-      return;
-    }
-    if (request.method === "POST" && request.url === "/reflections/run") {
-      verifyManualTaskAction(request);
-      const state = generateReflection({
-        tasks: loadVisibleTasks(),
-        sessionSelection: loadSessionSelection(),
-        previousState: loadReflectionState(),
-      });
-      persistJsonObject(reflectionProposalsPath, state);
-      sendJson(response, 200, hydrateReflectionState(state, loadVisibleTasks(), dispatches));
-      return;
-    }
-    const reflectionActionMatch = request.method === "POST"
-      ? request.url?.match(/^\/reflections\/([A-Za-z0-9._-]{1,160})\/actions$/)
-      : null;
-    if (reflectionActionMatch) {
-      verifyManualTaskAction(request);
-      const body = await readJsonBody(request);
-      const decision = String(body.decision || "");
-      try {
-        const state = decideReflectionProposal(
-          loadReflectionState(),
-          reflectionActionMatch[1],
-          decision,
-          body.reason,
-        );
-        persistJsonObject(reflectionProposalsPath, state);
-        sendJson(response, 200, hydrateReflectionState(state, loadVisibleTasks(), dispatches));
-      } catch (error) {
-        throw new DispatchError(400, error instanceof Error ? error.message : "反思提案操作失败。");
-      }
       return;
     }
     if (request.method === "POST" && request.url === "/context-tasks/ensure") {
@@ -1061,7 +992,7 @@ const server = createServer(async (request, response) => {
     }
     sendJson(response, 404, { error: "接口不存在。" });
   } catch (error) {
-    const known = error instanceof AiGovernanceError || error instanceof SessionSwitchError || error instanceof DispatchError || error instanceof TaskLedgerError || error instanceof TaskReuseAdvisorError || error instanceof ContextManagementPilotError;
+    const known = error instanceof AiGovernanceError || error instanceof SessionSwitchError || error instanceof DispatchError || error instanceof TaskLedgerError || error instanceof TaskReuseAdvisorError;
     const statusCode = known ? error.statusCode : 500;
     if (!known) {
       console.error("TaskCenter control error:", safeError(error));
@@ -1129,22 +1060,6 @@ function metricSnapshotStatus(snapshotPath, healthPath, maxAgeMs) {
 server.listen(port, host, () => {
   console.log(`TaskCenter control server is listening on http://${host}:${server.address().port}.`);
 });
-
-function cancelLegacyAllowlistSetupTasks() {
-  for (const task of loadTasks()) {
-    if (task.requirementId !== "reflection:reflection-empty-allowlist") continue;
-    if (!["planned", "in_progress", "blocked"].includes(task.status)) continue;
-    recordTaskEvent({
-      type: "task.update",
-      event_id: `manual-resolve-empty-allowlist-${task.id}`,
-      task_id: task.id,
-      session_id: task.sessionId,
-      status: "cancelled",
-      current_step: "Session 白名单已配置；旧版误建的人工配置任务已自动结束。",
-      next_action: "无需 Agent 执行；后续直接在本机页面管理白名单。",
-    });
-  }
-}
 
 function safeError(error) {
   return String(error instanceof Error ? error.message : error || "未知错误").replace(/\s+/g, " ").slice(0, 300);
@@ -1493,17 +1408,6 @@ function loadJsonObject(path) {
 
 function loadSessionSelection() {
   return readSessionAllowlist(sessionSelectionPath);
-}
-
-function loadReflectionState() {
-  if (!existsSync(reflectionProposalsPath)) return emptyReflectionState();
-  try {
-    const value = JSON.parse(readFileSync(reflectionProposalsPath, "utf8"));
-    if (value?.version === 1 && Array.isArray(value.proposals)) return value;
-  } catch {
-    // A partial local file must not widen the data boundary or invent proposals.
-  }
-  return emptyReflectionState();
 }
 
 function persistJsonObject(path, value) {

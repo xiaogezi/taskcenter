@@ -90,31 +90,20 @@ test("同源代理只允许明确的控制台路径和方法", () => {
   assert.equal(isAllowedControlPath("/governance-metrics", "GET"), true);
   assert.equal(isAllowedControlPath("/governance-metrics", "POST"), false);
   assert.equal(isAllowedControlPath("/routing/optional-astra-policy", "POST"), false);
-  assert.equal(isAllowedControlPath("/context-management-pilots", "GET"), true);
+  assert.equal(isAllowedControlPath("/acceptance-policy", "GET"), true);
+  assert.equal(isAllowedControlPath("/acceptance-policy", "POST"), true);
+  assert.equal(isAllowedControlPath("/acceptance-policy", "DELETE"), false);
+  assert.equal(isAllowedControlPath("/context-management-pilots", "GET"), false);
   assert.equal(isAllowedControlPath("/context-management-pilots/intents", "POST"), false);
   assert.equal(isAllowedControlPath("/routing/select", "POST"), false);
   assert.equal(controlProxyTarget("/usage-report")?.toString(), "http://127.0.0.1:3001/usage-report");
   assert.equal(controlProxyTarget("/tasks", "?view=summary&page_size=100")?.toString(), "http://127.0.0.1:3001/tasks?view=summary&page_size=100");
-  assert.equal(isAllowedControlPath("/reflections/item/actions", "POST"), true);
+  assert.equal(isAllowedControlPath("/reflections/item/actions", "POST"), false);
   assert.equal(isAllowedControlPath("/reflections/item/actions", "GET"), false);
   assert.equal(controlProxyTarget("/tasks", "?view=summary&project=/work&bucket=attention&query=api&page=2&page_size=50&ignored=yes")?.toString(), "http://127.0.0.1:3001/tasks?view=summary&project=%2Fwork&bucket=attention&query=api&page=2&page_size=50");
   assert.equal(controlProxyTarget("/tasks/task-1/events", "?limit=30")?.toString(), "http://127.0.0.1:3001/tasks/task-1/events?limit=30");
   assert.equal(controlProxyTarget("/tasks/task-1/actions", "", "POST")?.toString(), "http://127.0.0.1:3001/tasks/task-1/actions");
 });
-
-test("会话与试点页面持续刷新标题并在卸载时清理轮询", () => {
-  const source = readFileSync("features/console/ConsolePage.tsx", "utf8");
-  assert.equal(source.match(/window\.setInterval\(load, 5000\)/g)?.length, 1);
-  assert.match(source, /window\.setInterval\(refreshStatus, 5000\)/);
-  assert.match(source, /setState\(current => current \? \{ \.\.\.current, status \} : current\)/);
-  assert.equal(source.match(/window\.clearInterval\(timer\)/g)?.length, 2);
-  assert.match(source, /item\.title \|\| "未命名会话"/);
-  assert.match(source, /session\?\.title \|\| "未命名会话"/);
-  assert.match(source, /Token 总计：\{item\.tokenUsage \? formatTokens\(item\.tokenUsage\.totalTokens\) : "暂无统计"\}/);
-  assert.match(source, /输入：\{formatTokens\(item\.tokenUsage\.usage\.input\)\} · 其中缓存/);
-  assert.match(source, /输出：\{formatTokens\(item\.tokenUsage\.usage\.output\)\} · 其中推理/);
-});
-
 
 test("旧 Bug 链接回落到普通任务入口", () => {
   assert.equal(parseTaskWorkspaceSearch("tab=bug&bucket=bugs").tab, "overview");

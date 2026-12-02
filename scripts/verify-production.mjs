@@ -38,8 +38,7 @@ export async function verifyProduction(root) {
     TASKCENTER_DISABLE_LIVE_SESSION_RECONCILIATION: "1", TASKCENTER_JEV_ROUTING: "0",
     TASKCENTER_CODEX_COMMAND: join(bin, process.platform === "win32" ? "codex.cmd" : "codex"), TASKCENTER_CODEX_SDK_MODULE: join(state, "nonexistent-sdk.mjs"),
   });
-  for (const key of ["DASHBOARD", "DISPATCHES", "OVERRIDES", "INBOX_DECISIONS", "SESSION_SELECTION", "GATE_SESSION_ALLOWLIST", "MCP_TOKEN", "REFLECTION_PROPOSALS", "TASK_LEDGER", "TASK_EVENTS", "TASK_EVENT_IDS", "SESSION_REGISTRY", "DELEGATIONS", "ROUTING_CONTROL", "USAGE_REPORT", "GOVERNANCE_METRICS", "GATE_DENIALS", "TASK_EVENT_INDEX", "USAGE_HEALTH", "GOVERNANCE_HEALTH", "WATCHER_HEARTBEAT", "TASK_RECONCILE"]) env[`TASKCENTER_${key}_PATH`] = join(state, key.toLowerCase() + ".json");
-  env.TASKCENTER_CONTEXT_MANAGEMENT_PILOT_EVENTS_PATH = join(state, "pilot.jsonl");
+  for (const key of ["DASHBOARD", "DISPATCHES", "OVERRIDES", "INBOX_DECISIONS", "SESSION_SELECTION", "GATE_SESSION_ALLOWLIST", "MCP_TOKEN", "TASK_LEDGER", "TASK_EVENTS", "TASK_EVENT_IDS", "SESSION_REGISTRY", "DELEGATIONS", "ROUTING_CONTROL", "USAGE_REPORT", "GOVERNANCE_METRICS", "GATE_DENIALS", "TASK_EVENT_INDEX", "USAGE_HEALTH", "GOVERNANCE_HEALTH", "WATCHER_HEARTBEAT", "TASK_RECONCILE"]) env[`TASKCENTER_${key}_PATH`] = join(state, key.toLowerCase() + ".json");
   env.TASKCENTER_TASK_REUSE_DECISIONS_PATH = join(state, "task-reuse-decisions.jsonl");
   let output = "";
   const child = spawn(process.execPath, ["scripts/dev-live.mjs"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -60,7 +59,7 @@ export async function verifyProduction(root) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.ok(healthy, output || "Production stack did not become healthy");
-    for (const path of ["/", "/tasks", "/sessions", "/improvements", "/settings"]) {
+    for (const path of ["/", "/tasks", "/sessions", "/ai", "/settings"]) {
       const response = await fetch(`http://127.0.0.1:${webPort}${path}`, { signal: AbortSignal.timeout(5000) });
       assert.equal(response.status, 200, path);
       assert.doesNotMatch(await response.text(), /创建改进任务|请求启用|Bug 派发/);

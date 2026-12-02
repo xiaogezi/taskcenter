@@ -21,7 +21,12 @@ button { cursor: pointer; }
 .console-card h2 { font-size: 16px; margin: 0 0 8px; }.console-card p { color: #657184; margin: 8px 0; }
 .console-card button, .task-header button { background: #fff; border: 1px solid #dce1e9; border-radius: 6px; margin: 4px 8px 0 0; padding: 7px 10px; }.console-card button:disabled { cursor: default; opacity: .45; }
 .console-check { display: block; margin: 8px 0; }.console-toolbar { align-items: center; display: flex; gap: 12px; margin: 22px 0; }.console-toolbar select { margin-left: 6px; }
-.console-pilots { border-top: 1px solid #e4e8ef; margin-top: 28px; padding-top: 24px; }.console-pilots > h2 { margin-bottom: 6px; }.console-path { overflow-wrap: anywhere; }.pilot-task { background: #f7f8fb; border-radius: 7px; margin: 10px 0; padding: 10px; }.pilot-task p { font-size: 12px; }
+.console-path { overflow-wrap: anywhere; }
+.service-status { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 20px; }
+.policy-settings { margin: 20px 0; }.policy-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.policy-row { border-top: 1px solid #edf0f4; padding: 12px 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.policy-duration { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }.policy-duration input { border: 1px solid #dce1e9; border-radius: 6px; padding: 7px; width: 120px; max-width: 100%; }
+#session-settings summary { cursor: pointer; padding: 12px 0; }.settings-privacy { color: #657184; font-size: 12px; }
 .task-workspace { background: #f7f8fa; color: #172033; display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
 .task-workspace.with-open-detail { grid-template-columns: 220px minmax(0, 1fr) minmax(320px, min(390px, 34vw)); }
 .task-nav { background: #fff; border-right: 1px solid #e5e8ee; padding: 28px 18px; }

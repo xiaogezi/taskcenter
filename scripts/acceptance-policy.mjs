@@ -5,15 +5,26 @@ import { computeCompletionReadiness, sameAcceptanceSubject } from "./completion-
 
 export const autoAcceptanceActor = { type: "task_platform", id: "taskcenter-auto-accept" };
 
-export function readAcceptancePolicy() {
-  const policy = { auto_archive_missing_session: false, missing_session_archive_ms: 3600000,
-    auto_archive_stale_inactive: false, stale_inactive_archive_ms: 604800000,
-    ...JSON.parse(readFileSync(process.env.TASKCENTER_ACCEPTANCE_POLICY_PATH || resolve(import.meta.dirname, "../config/acceptance-policy.json"), "utf8")) };
-  if (typeof policy.auto_accept_ready !== "boolean" || !Number.isFinite(policy.ended_session_threshold_ms) || policy.ended_session_threshold_ms < 0) throw new Error("Invalid acceptance policy");
-  for (const [enabled, threshold] of [["auto_archive_missing_session", "missing_session_archive_ms"], ["auto_archive_stale_inactive", "stale_inactive_archive_ms"]]) {
-    if (typeof policy[enabled] !== "boolean" || !Number.isSafeInteger(policy[threshold]) || policy[threshold] < 0) throw new Error("Invalid archive policy");
+export function acceptancePolicyPath() {
+  return process.env.TASKCENTER_ACCEPTANCE_POLICY_PATH || resolve(import.meta.dirname, "../config/acceptance-policy.json");
+}
+
+export function validateAcceptancePolicy(policy) {
+  const flags = ["auto_accept_ready", "auto_archive_missing_session", "auto_archive_stale_inactive"];
+  const durations = ["ended_session_threshold_ms", "missing_session_archive_ms", "stale_inactive_archive_ms"];
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)
+    || Object.keys(policy).some(key => ![...flags, ...durations].includes(key))
+    || flags.some(key => typeof policy[key] !== "boolean")
+    || durations.some(key => !Number.isSafeInteger(policy[key]) || policy[key] < 0)) {
+    throw new Error("策略开关须为布尔值，时长须为非负安全整数（毫秒），且不接受未知字段。");
   }
   return policy;
+}
+
+export function readAcceptancePolicy() {
+  return validateAcceptancePolicy({ auto_archive_missing_session: false, missing_session_archive_ms: 3600000,
+    auto_archive_stale_inactive: false, stale_inactive_archive_ms: 604800000,
+    ...JSON.parse(readFileSync(acceptancePolicyPath(), "utf8")) });
 }
 
 export function autoAcceptanceEvent(task, policy, at = new Date().toISOString()) {
