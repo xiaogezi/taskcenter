@@ -283,7 +283,7 @@ export class TaskEventStore {
         this.db.exec("COMMIT");
         return { dry_run: dryRun, candidates, deleted: 0, core_events: coreBefore };
       }
-      mkdirSync(archiveDir, { recursive: true });
+      mkdirSync(archiveDir, { recursive: true, mode: 0o700 });
       archive = join(archiveDir, `tool-calls-${new Date(now).toISOString().replaceAll(":", "-")}-${randomUUID()}.jsonl.gz`);
       const fd = openSync(archive, "wx+", 0o600), members = [];
       let count = 0, position = 0, batch = [];
@@ -317,7 +317,7 @@ export class TaskEventStore {
         }
         if (verified !== candidates || count !== candidates) throw new Error("COLD_ARCHIVE_COUNT_MISMATCH");
       } finally { closeSync(fd); }
-      chmodSync(archive, 0o444);
+      chmodSync(archive, 0o400);
       if (process.platform !== "win32") {
         const directory = openSync(archiveDir, "r");
         try { fsyncSync(directory); } finally { closeSync(directory); }

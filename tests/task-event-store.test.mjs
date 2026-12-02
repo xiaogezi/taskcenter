@@ -237,6 +237,10 @@ test("cold archive dry-run/execution keeps core facts, replay, counts and identi
   assert.equal(rows.length, 600);
   assert.ok(rows.every(row => row.event.type === "tool.call" && row.event.task_id === "task"));
   assert.equal(statSync(result.archive).mode & 0o222, 0);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(result.archive).mode & 0o777, 0o400);
+    assert.equal(statSync(join(dir, "archives")).mode & 0o777, 0o700);
+  }
   assert.deepEqual(JSON.parse(readFileSync(ledger, "utf8")), tasks);
   const store = new TaskEventStore(source);
   try {
