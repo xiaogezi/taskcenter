@@ -11,8 +11,6 @@ const adapters = [codexAdapter, claudeAdapter,
   { id: "unknown", client: { label: "Unknown", hooks: false, resume: false, usage: false }, identity: "explicit_host_binding_required", usageScope: "unknown", operations: {} },
 ];
 export const HARNESS_IDS = Object.freeze(adapters.map(adapter => adapter.id));
-// Compatibility default for historical Codex-scanned dashboard entries only.
-export const LEGACY_HARNESS_ID = "codex";
 export const HARNESS_CLIENTS = Object.freeze(Object.fromEntries(adapters.map(adapter => [adapter.id, Object.freeze(adapter.client)])));
 const registry = new Map(adapters.map(adapter => [adapter.id, adapter]));
 const operations = ["createSession", "resumeSession", "inspectSession", "openSession", "cancelSession"];
@@ -40,12 +38,6 @@ export function harnessCapabilities(id) {
         reason: supported ? "Adapter implemented; runtime connection and authorization are checked on invocation" : "This operation is not implemented by the adapter" }];
     })),
   };
-}
-
-export function dispatchHarnessId(record, sessions = {}) {
-  const registered = sessions[record.threadId || record.contextThreadId];
-  // A known but unsupported client must never silently fall back to Codex.
-  return registered?.agent || record.harness || LEGACY_HARNESS_ID;
 }
 
 export function requireHarnessOperation(id, operation) {

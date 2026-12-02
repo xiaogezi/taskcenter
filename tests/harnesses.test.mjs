@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { AGENT_IDS, AGENT_CLIENTS, agentCapabilities } from "../scripts/agent-clients.mjs";
-import { HARNESS_IDS, dispatchHarnessId, harnessCapabilities, invokeHarness } from "../scripts/harnesses/index.mjs";
+import { HARNESS_IDS, harnessCapabilities, invokeHarness } from "../scripts/harnesses/index.mjs";
 
 test("Harness registry is the single source; unsupported clients never fall back to Codex", async () => {
   assert.equal(AGENT_IDS, HARNESS_IDS);
@@ -15,8 +15,6 @@ test("Harness registry is the single source; unsupported clients never fall back
   assert.equal(harnessCapabilities("kimi").usage_scope, "context_snapshot");
   assert.equal(harnessCapabilities("claude").hooks, true);
   assert.equal(harnessCapabilities("claude").operations.resumeSession.supported, false);
-  assert.equal(dispatchHarnessId({ threadId: "a", harness: "codex" }, { a: { agent: "claude" } }), "claude");
-  assert.equal(dispatchHarnessId({ threadId: "legacy" }), "codex");
   for (const id of ["codex", "claude", "workbuddy", "unknown", "missing", "__proto__"]) {
     await assert.rejects(invokeHarness(id, "resumeSession", {}), error => error.outcome === "not_started");
   }

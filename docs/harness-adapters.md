@@ -9,7 +9,7 @@
 - 控制服务仅通过 `harnessCapabilities` 返回能力信息；不调用 `invokeHarness`，也不处理自动派发队列。模型选择、派发和执行由宿主及当前主模型负责。
 - `scripts/agent-clients.mjs` 是兼容导出，MCP agent enum 与会话能力展示使用同一静态注册表。
 - `scripts/kimi-run.mjs` 在用户显式调用时使用 Kimi create/resume；它不是 TaskCenter 自动派发入口。历史 profile、路由、队列、delegation claim 与托管 Reviewer 说明均不构成当前调用要求。
-- `dispatchHarnessId` 仅保留历史记录身份解析兼容；缺少历史标识的 Codex 默认值不允许将已知但不支持的客户端回退成 Codex。
+- 历史派发记录继续按原字段只读展示；已移除没有消费者的旧身份解析和主动投递辅助函数，不重放历史队列。
 
 ## 当前能力矩阵
 

@@ -5,12 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  DispatchError,
-  buildDispatchPrompt,
-  loadDispatchTarget,
-} from "../scripts/dispatch-core.mjs";
-import { createPilotIntent, updatePilotIntent } from "../scripts/context-management-pilot.mjs";
+import { updatePilotIntent } from "../scripts/context-management-pilot.mjs";
 import { inspectSessionState } from "../scripts/session-cli.mjs";
 import { inspectSessionStateAsync } from "../scripts/harnesses/codex-session.mjs";
 
@@ -66,51 +61,6 @@ async function createFixture() {
   }));
   return { directory, dashboardPath, dispatchesPath, projectDirectory };
 }
-
-test("只允许部分完成需求发送回证据来源会话", async () => {
-  const fixture = await createFixture();
-  const target = loadDispatchTarget(fixture.dashboardPath, "partial-feature", threadId);
-  assert.equal(target.thread.id, threadId);
-  assert.equal(target.cwd, fixture.projectDirectory);
-  assert.match(target.prompt, /还缺失败反馈和回归测试/);
-  assert.match(target.prompt, /不执行 git add、commit 或 push/);
-
-  assert.throws(
-    () => loadDispatchTarget(fixture.dashboardPath, "verified-feature", threadId),
-    (error) => error instanceof DispatchError && error.statusCode === 409,
-  );
-  assert.throws(
-    () => loadDispatchTarget(
-      fixture.dashboardPath,
-      "partial-feature",
-      "019f6f27-d228-7af0-b32b-c2daeed14031",
-    ),
-    (error) => error instanceof DispatchError && error.statusCode === 400,
-  );
-});
-
-test("进行中需求也沿用来源 Session 投递契约", async () => {
-  const fixture = await createFixture();
-  const dashboard = JSON.parse(await readFile(fixture.dashboardPath, "utf8"));
-  dashboard.requirements[0].status = "in_progress";
-  await writeFile(fixture.dashboardPath, JSON.stringify(dashboard));
-  const target = loadDispatchTarget(fixture.dashboardPath, "partial-feature", threadId);
-  assert.equal(target.requirement.status, "in_progress");
-  assert.match(target.prompt, /当前状态：进行中/);
-});
-
-test("续办提示词有长度上限且保留安全边界", () => {
-  const prompt = buildDispatchPrompt({
-    title: "超长需求",
-    status: "partial",
-    summary: "现状".repeat(1_000),
-    gap: "缺口".repeat(1_000),
-    evidence: Array.from({ length: 20 }, (_, index) => `证据-${index}`),
-  });
-  assert.ok(prompt.length <= 3_500);
-  assert.match(prompt, /不要重复、回滚或重启已经完成的工作/);
-  assert.match(prompt, /已验证结果/);
-});
 
 test("Session 生命周期按未结束 turn 判断忙碌状态", async () => {
   const fixture = await createFixture();
@@ -183,10 +133,11 @@ test("人工完成、移除和恢复会持久化需求覆盖", async (context) =
 test("退休执行入口返回 404，服务启动和等待不修改历史队列或回执", async (context) => {
   const fixture = await createFixture();
   const pilotEventsPath = join(fixture.directory, "pilot-events.jsonl");
-  const created = createPilotIntent(pilotEventsPath, { request_id: "019f0000-0000-7000-8000-000000000006", project_id: "atlas", workspace: fixture.projectDirectory, action: "enable" });
-  updatePilotIntent(pilotEventsPath, created.intent.intent_id, "processing");
-  updatePilotIntent(pilotEventsPath, created.intent.intent_id, "succeeded", { observed_state: "enabled" });
-  await writeFile(fixture.dispatchesPath, JSON.stringify([{ id: "legacy-pilot-dispatch", pilotIntentId: created.intent.intent_id, status: "queued", error: "", updatedAt: "2026-09-08T00:00:00.000Z" }]));
+  const intentId = "019f0000-0000-7000-8000-000000000006";
+  await writeFile(pilotEventsPath, JSON.stringify({ type: "context_management.intent", intent_id: intentId, request_id: intentId, project_id: "atlas", workspace: fixture.projectDirectory, action: "enable", status: "pending", occurred_at: "2026-09-08T00:00:00.000Z" }) + "\n");
+  updatePilotIntent(pilotEventsPath, intentId, "processing");
+  updatePilotIntent(pilotEventsPath, intentId, "succeeded", { observed_state: "enabled" });
+  await writeFile(fixture.dispatchesPath, JSON.stringify([{ id: "legacy-pilot-dispatch", pilotIntentId: intentId, status: "queued", error: "", updatedAt: "2026-09-08T00:00:00.000Z" }]));
   const beforeDispatches = await readFile(fixture.dispatchesPath, "utf8");
   const beforePilot = await readFile(pilotEventsPath, "utf8");
   const bugQueuePath = join(fixture.directory, "bug-dispatches.json");

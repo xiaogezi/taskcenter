@@ -6,8 +6,6 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import test from "node:test";
 import {
-  beginReflectionExecution,
-  buildReflectionExecutionPrompt,
   decideReflectionProposal,
   generateReflection,
   hydrateReflectionState,
@@ -37,10 +35,6 @@ test("空白名单产生边界提示，采纳决策在相同证据下保留", ()
   const first = generateReflection({ now, sessionSelection: { mode: "allowlist", threadIds: [] }, tasks: [] });
   const accepted = decideReflectionProposal(first, "reflection-empty-allowlist", "accepted", "人工确认");
   assert.equal(accepted.proposals[0].executionPolicy, "manual_only");
-  assert.throws(
-    () => beginReflectionExecution(accepted, "reflection-empty-allowlist", { id: "execution-manual", requestId: "request-manual", taskId: "task-manual" }, []),
-    /需要人工操作/,
-  );
   const rerun = generateReflection({ now: "2026-08-17T03:00:00.000Z", sessionSelection: { mode: "allowlist", threadIds: [] }, tasks: [], previousState: accepted });
   assert.equal(rerun.proposals[0].status, "accepted");
   assert.equal(rerun.proposals[0].decisionReason, "人工确认");
@@ -92,9 +86,6 @@ test("逾期计划质量提案会聚焦持续超期与会话内依赖聚类", ()
   assert.equal(proposal?.evidence.find((item) => item.metric === "planning_max_overdue_hours")?.count, 96);
   assert.equal(proposal?.evidence.find((item) => item.metric === "planning_median_overdue_hours")?.count, 96);
   assert.equal(proposal?.summary.includes("同会话高风险依赖簇"), true);
-  const prompt = buildReflectionExecutionPrompt(proposal, "task-planning-improvement");
-  assert.match(prompt, /记录偏差属于范围膨胀、依赖阻塞、风险遗漏还是执行效率偏差/);
-  assert.match(prompt, /更新 expected_at.*拆成可独立验收的小任务/);
 });
 
 test("反思逾期复盘输出活跃耗时方差与阻塞占比", () => {
@@ -144,17 +135,13 @@ test("反思逾期复盘输出活跃耗时方差与阻塞占比", () => {
   assert.equal(typeof blockedRatio.count, "number");
 });
 
-test("已有活跃改进任务时拒绝重复创建，声明完成后按复查结果解决或重开", () => {
+test("历史改进执行记录在复查后解决或重开", () => {
   const selection = { mode: "allowlist", threadIds: ["019f0000-0000-7000-8000-000000000001"] };
   const issue = { id: "task-a", status: "done_claimed", tests: [], evidence: [] };
   let state = generateReflection({ now, sessionSelection: selection, tasks: [issue] });
   state = decideReflectionProposal(state, "reflection-evidence-gap", "accepted");
   const execution = { id: "execution-a", requestId: "request-a", taskId: "task-improvement", status: "preparing" };
-  state = beginReflectionExecution(state, "reflection-evidence-gap", execution, []).state;
-  assert.throws(
-    () => beginReflectionExecution(state, "reflection-evidence-gap", { ...execution, id: "execution-b", requestId: "request-b" }, [{ id: "task-improvement", status: "in_progress" }]),
-    /已有未结束的改进任务/,
-  );
+  state = { ...state, proposals: state.proposals.map(proposal => proposal.id === "reflection-evidence-gap" ? { ...proposal, executions: [execution] } : proposal) };
   const completedImprovement = { id: "task-improvement", status: "done_claimed", tests: ["npm test"], evidence: [] };
   const resolved = generateReflection({ now, sessionSelection: selection, tasks: [completedImprovement], previousState: state });
   assert.equal(resolved.proposals[0].status, "resolved");
@@ -162,7 +149,7 @@ test("已有活跃改进任务时拒绝重复创建，声明完成后按复查�
   assert.equal(reopened.proposals.find((proposal) => proposal.id === "reflection-evidence-gap").status, "proposed");
 });
 
-test("原生 Agent 完成后需再次反思确认问题仍存在才允许重复派发", () => {
+test("原生 Agent 完成后重新反思并保留历史执行展示", () => {
   const selection = { mode: "allowlist", threadIds: ["019f0000-0000-7000-8000-000000000001"] };
   const issue = { id: "task-a", status: "done_claimed", tests: [], evidence: [] };
   let state = decideReflectionProposal(
@@ -177,20 +164,11 @@ test("原生 Agent 完成后需再次反思确认问题仍存在才允许重复�
     status: "done_claimed",
     updatedAt: now,
   };
-  assert.throws(
-    () => beginReflectionExecution(state, "reflection-evidence-gap", { id: "execution-b", requestId: "request-b", taskId: "task-b" }, [nativeTask]),
-    /已有未结束的改进任务/,
-  );
   state = generateReflection({ now, sessionSelection: selection, tasks: [issue, nativeTask], previousState: state });
   assert.equal(state.proposals[0].status, "proposed");
   const execution = hydrateReflectionState(state, [issue, nativeTask], []).proposals[0].executions.at(-1);
   assert.equal(execution.mode, "native");
   assert.equal(execution.taskStatus, "done_claimed");
-  state = decideReflectionProposal(state, "reflection-evidence-gap", "accepted");
-  assert.equal(
-    beginReflectionExecution(state, "reflection-evidence-gap", { id: "execution-b", requestId: "request-b", taskId: "task-b" }, [nativeTask]).execution.taskId,
-    "task-b",
-  );
 });
 
 test("控制服务支持运行反思和人工审核并持久化", async (t) => {

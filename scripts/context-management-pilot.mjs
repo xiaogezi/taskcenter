@@ -2,7 +2,6 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
-const actions = new Set(["enable", "disable", "refresh"]);
 const statuses = new Set(["pending", "processing", "succeeded", "failed"]);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -20,28 +19,6 @@ export function readPilotEvents(path) {
     if (!line.trim()) return [];
     try { return [JSON.parse(line)]; } catch { return []; }
   });
-}
-
-export function createPilotIntent(path, input) {
-  const requestId = String(input.request_id || "");
-  if (!uuid.test(requestId)) throw new ContextManagementPilotError(400, "request_id 必须是 UUID。");
-  if (!actions.has(input.action)) throw new ContextManagementPilotError(400, "试点操作无效。");
-  const replay = readPilotEvents(path).find((event) => event.type === "context_management.intent" && event.request_id === requestId);
-  if (replay) return { intent: replay, idempotent: true };
-  return {
-    intent: appendPilotEvent(path, {
-      type: "context_management.intent",
-      event_id: `context-management-intent-${requestId}`,
-      intent_id: randomUUID(),
-      request_id: requestId,
-      project_id: input.project_id,
-      workspace: input.workspace,
-      action: input.action,
-      status: "pending",
-      occurred_at: input.occurred_at,
-    }),
-    idempotent: false,
-  };
 }
 
 export function updatePilotIntent(path, intentId, status, patch = {}) {
@@ -184,39 +161,6 @@ export function parseExperimentalMode(source) {
     value = match[1].toLowerCase() === "true";
   }
   return value;
-}
-
-export function buildPilotPrompt(intent, callbackBase = "http://127.0.0.1:3001") {
-  const instruction = intent.action === "enable"
-    ? "在目标 workspace 的项目级 .codex/config.toml 中启用 [features.context_management] experimental_mode=true；仅影响之后新建的 Astra 任务。"
-    : intent.action === "disable"
-      ? "在目标 workspace 的项目级 .codex/config.toml 中明确关闭 experimental_mode；当前任务只能软停止依赖历史，硬回退需要新建 Astra 任务。"
-      : "只刷新配置与三任务试点证据，不修改项目配置。";
-  return [
-    "[TaskCenter 主脑唤醒] 收到 context_management 项目试点 intent。",
-    `intent_id=${intent.intent_id}`,
-    `project_id=${intent.project_id}`,
-    `workspace=${intent.workspace}`,
-    `action=${intent.action}`,
-    instruction,
-    "请遵守目标项目 AGENTS，先登记 Session 和正式任务，再由主脑派发目标项目。TaskCenter 不得直接修改目标项目或 ~/.codex。",
-    "完成或失败后回写本机控制 API：",
-    `${callbackBase}/context-management-pilots/intents/${intent.intent_id}/result`,
-    "Header: Content-Type=application/json, X-TaskCenter-Task=mcp",
-    "Body: {status:'succeeded'|'failed', observed_state:'enabled'|'disabled'|'unknown', message, evidence:[...]}。",
-    "每个自然长任务另向 /context-management-pilots/trials 上报 natural_long_task=true、qualification_evidence，以及 prepare_turn、重复读取、恢复成本、返工、验证、Review、权威违规；不能证明的值写 unknown。",
-  ].join("\n");
-}
-
-export function resolvePilotMainBrain(tasks, registry) {
-  const task = tasks
-    .filter((item) => ["planned", "in_progress", "blocked"].includes(item.status))
-    .filter((item) => registry[item.sessionId])
-    .filter((item) => /(?:^|[\\/])DevWorkbench(?:[\\/]|$)/i.test(item.workspace || registry[item.sessionId]?.workspace || ""))
-    .sort((a, b) => String(a.updatedAt || a.createdAt || "").localeCompare(String(b.updatedAt || b.createdAt || "")))
-    .at(-1);
-  if (!task) throw new ContextManagementPilotError(409, "未找到已登记且活跃的 DevWorkbench 主脑 Session。");
-  return { session_id: task.sessionId, workspace: registry[task.sessionId].workspace || task.workspace, task_id: task.id };
 }
 
 function appendPilotEvent(path, input) {

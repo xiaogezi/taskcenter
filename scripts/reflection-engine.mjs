@@ -291,42 +291,6 @@ function mergeDecision(previous, currentFingerprint, proposal, tasks) {
   };
 }
 
-export function beginReflectionExecution(state, proposalId, execution, tasks = []) {
-  const index = state.proposals.findIndex((proposal) => proposal.id === proposalId);
-  if (index < 0) throw new Error("反思提案不存在或已被新一轮数据替换。");
-  const proposal = state.proposals[index];
-  if (proposal.status !== "accepted") throw new Error("只有已采纳的反思提案可以创建改进任务。");
-  if (proposal.executionPolicy !== "agent_task") throw new Error("该提案需要人工操作，不能自动派发给 Agent。");
-  const replay = (proposal.executions || []).find((item) => item.requestId === execution.requestId);
-  if (replay) return { state, proposal, execution: replay, replayed: true };
-  const latest = proposal.executions?.at(-1);
-  const latestTask = linkedTaskForProposal(proposal, tasks);
-  if ((latest && !latestTask) || ["planned", "in_progress", "blocked"].includes(latestTask?.status) || (["done_claimed", "verified"].includes(latestTask?.status) && !proposal.retryReady)) {
-    throw new Error("该提案已有未结束的改进任务，请先完成或取消后再重试。");
-  }
-  const nextProposal = {
-    ...proposal,
-    retryReady: false,
-    executions: [...(proposal.executions || []), execution],
-  };
-  const proposals = state.proposals.slice();
-  proposals[index] = nextProposal;
-  return { state: { ...state, proposals }, proposal: nextProposal, execution, replayed: false };
-}
-
-export function updateReflectionExecution(state, proposalId, executionId, patch) {
-  const index = state.proposals.findIndex((proposal) => proposal.id === proposalId);
-  if (index < 0) return state;
-  const proposal = state.proposals[index];
-  const executionIndex = (proposal.executions || []).findIndex((execution) => execution.id === executionId);
-  if (executionIndex < 0) return state;
-  const executions = proposal.executions.slice();
-  executions[executionIndex] = { ...executions[executionIndex], ...patch };
-  const proposals = state.proposals.slice();
-  proposals[index] = { ...proposal, executions };
-  return { ...state, proposals };
-}
-
 export function hydrateReflectionState(state, tasks = [], dispatches = []) {
   const taskById = new Map(tasks.map((task) => [task.id, task]));
   const dispatchById = new Map(dispatches.map((dispatch) => [dispatch.id, dispatch]));
@@ -375,29 +339,4 @@ function linkedTaskForProposal(proposal, tasks) {
     .filter((task) => !["cancelled", "removed"].includes(task.status))
     .sort((left, right) => Date.parse(left.updatedAt || left.createdAt || 0) - Date.parse(right.updatedAt || right.createdAt || 0))
     .at(-1) || null;
-}
-
-export function buildReflectionExecutionPrompt(proposal, taskId) {
-  const planningInstructions = proposal.kind === "planning_quality" ? [
-    "估时复盘要求：优先依据任务账本的 estimatedEffortMs、activeElapsedMs、blockedElapsedMs、dueAt 与 estimateHistory，记录偏差属于范围膨胀、依赖阻塞、风险遗漏还是执行效率偏差；旧任务缺少分段数据时不得把墙钟耗时当作有效执行工时。",
-    "对当前 Session 可控的任务，使用 taskcenter_task_update 更新 expected_at（旧客户端兼容别名）或 due_at，并同步 estimated_effort_ms 与 estimate_reason；若范围已不可控，拆成可独立验收的小任务。不得绕过 Session 归属修改其他会话任务。",
-  ] : [];
-  return [
-    "【TaskCenter 已采纳改进提案】",
-    `提案 ID：${bounded(proposal.id, 160)}`,
-    `正式任务 ID：${bounded(taskId, 200)}`,
-    `改进目标：${bounded(proposal.title, 200)}`,
-    `建议：${bounded(proposal.recommendation, 700)}`,
-    `风险：${bounded(proposal.risk, 700)}`,
-    "",
-    "TaskCenter 已为当前真实 Session 自动登记并创建以上正式任务。开始修改前仍需调用 taskcenter_session_register，并以同一 task_id 调用 taskcenter_task_create 确认任务；不得创建第二条任务。",
-    "随后先核对当前代码和提案证据，再更新该任务的 current_step / next_action。实施完成后运行必要测试并调用 taskcenter_task_report 上报 done_claimed；后续反思若仍发现问题，会重新进入改进。",
-    ...planningInstructions,
-    "未经明确授权不执行 git add、commit、push，不修改 ~/.codex，不上传 Session 内容。若 MCP 不可用，只做只读检查并报告 TASKCENTER_UNAVAILABLE。",
-  ].join("\n").slice(0, 3_500);
-}
-
-function bounded(value, limit) {
-  const text = String(value || "未记录").replace(/\s+/g, " ").trim();
-  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
