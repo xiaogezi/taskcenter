@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 修复待补证列表的长说明撑宽状态列、挤出任务名称的问题；说明按限定宽度完整换行。
+
 - fast/standard 任务按已授权策略在证据就绪后自动验收，支持关闭和批量撤销；strict 保留人工验收。看板增加验收、必填原因驳回和本页批量验收入口，保留来源与版本审计。
 - close 支持显式共享证据报告全部必需验收项，省略 Subject 的新证据绑定当前交付；增加会话结束对账阈值及先预览后执行的存量治理命令。
 
