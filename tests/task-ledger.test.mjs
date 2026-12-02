@@ -437,6 +437,32 @@ async function startControlServer(options = {}) {
   }
 }
 
+test("人工验收与批量入口守住来源和版本，驳回保留原因与执行事实", async t => {
+  await resetLedger();
+  const subject = { type: "artifact", value: "human-batch-artifact", observed_at: "2026-12-01T00:00:00Z" };
+  for (const id of ["human-one", "human-two"]) {
+    recordTaskEvent({ type: "task.create", task_id: id, session_id: id, goal: "人工验收", scope: ["验收"], non_goals: [], workflow_profile: "strict", review_policy: "recommended",
+      subject_ref: subject, acceptance_criteria: [{ id: "done", description: "已交付", required: true }], verification_plan: [{ id: "test", kind: "test", title: "测试", required: true }] });
+    recordTaskEvent({ type: "task.close", task_id: id, status: "done_claimed", close_all_requirements: { status: "passed", evidence_refs: ["test:human"] },
+      close_verifications: [{ id: `claim-${id}`, requirement_id: "test", kind: "test", status: "passed", observed_at: subject.observed_at, producer: { type: "agent", id }, evidence_ref: "test:human" }] });
+  }
+  const { base, child } = await startControlServer();
+  t.after(() => child.kill("SIGTERM"));
+  const headers = { "Content-Type": "application/json", "X-TaskCenter-Action": "delegate", Origin: "http://localhost:3000" };
+  const items = ["human-one", "human-two"].map(task_id => ({ task_id, subject_ref: subject, contract_revision: 1 }));
+  const request = (path, body, requestHeaders = headers) => fetch(`${base}${path}`, { method: "POST", headers: requestHeaders, body: JSON.stringify(body) });
+  assert.equal((await request("/tasks/acceptance", { items }, { "Content-Type": "application/json" })).status, 403);
+  const result = await (await request("/tasks/acceptance", { items: [items[0], { ...items[1], contract_revision: 2 }] })).json();
+  assert.equal(result.accepted_count, 1);
+  assert.equal(result.results[1].accepted, false);
+  assert.equal((await request("/tasks/human-one/actions", { action: "reject", ...items[0] })).status, 400);
+  const rejected = await (await request("/tasks/human-one/actions", { action: "reject", reason: "需要修正", ...items[0] })).json();
+  assert.equal(rejected.task.acceptanceStatus, "rejected");
+  assert.equal(rejected.task.status, "done_claimed");
+  assert.equal(rejected.task.acceptanceRejectionReason, "需要修正");
+  assert.equal(rejected.task.acceptanceRecords.at(-1).source, "human");
+});
+
 test("主动处理入口校验人工来源，本地对账与持久队列可见且重复请求复用", async t => {
   await resetLedger();
   // Registration is not proof that a Codex execution session exists. The real
@@ -1287,7 +1313,7 @@ test("v2 完成证据追加幂等、就绪度与 Completion Packet 闭环", asyn
   assert.equal(replay.idempotent, true);
   assert.equal(loadTasks()[0].verificationClaims.length, 1);
   assert.equal(taskCompletionReadiness("completion-task").ready, true);
-  assert.equal(taskCompletionPacket("completion-task").acceptanceStatus, "ready");
+  assert.equal(taskCompletionPacket("completion-task").acceptanceStatus, "accepted");
   recordTaskEvent({ type: "task.update", event_id: "completion-revision-change", session_id: "completion-session", task_id: "completion-task", revision: "revision-b" });
   const auditTypes = (await readFile(envPaths.TASKCENTER_TASK_EVENTS_PATH, "utf8")).trim().split("\n").map((line) => JSON.parse(line).type);
   assert.ok(auditTypes.includes("acceptance.ready"));

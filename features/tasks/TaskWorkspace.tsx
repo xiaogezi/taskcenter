@@ -9,7 +9,7 @@ type Reason = { code: string; label: string; detail?: string };
 type TaskTokenUsage = { usage: { input: number; cachedInput: number; output: number; reasoning: number }; totalTokens: number; count: number; attribution: "estimated" | "unattributed" };
 type Task = { responsibilityQueue?: string; executorActor?: { display_name?: string; id?: string }; sessionId?: string } & Record<string, unknown> & { id: string; title?: string; status?: string; updatedAt?: string; verificationStatus?: string; reviewStatus?: string; acceptanceStatus?: string; currentStep?: string; nextAction?: string; blocker?: string; goal?: string; workspace?: string; workspaceBranch?: string; executionEnvironment?: string; evidence?: string[]; changedFiles?: string[]; tests?: string[]; revision?: string; currentSubject?: { type?: string; value?: string }; project?: { id: string; label: string }; actionReasons?: Reason[]; tokenUsage?: TaskTokenUsage | null; runs?: Array<{ ended_at?: string; ended_reason?: string; session_id?: string }>; sessionDetachedAt?: string };
 type State = ReturnType<typeof parseTaskWorkspaceSearch>;
-type TaskAction = "start" | "cancel" | "archive" | "unarchive";
+type TaskAction = "start" | "cancel" | "archive" | "unarchive" | "verify" | "reject";
 type TaskRowAction = { action: TaskAction; label: string };
 const labels: Record<string, string> = { planned: "计划中", in_progress: "执行中", blocked: "已阻塞", done_claimed: "已声明完成", verified: "已验证", cancelled: "管理已取消", stop_unknown: "停止状态未知", stop_requested: "已请求停止，待确认", execution_stopped: "已确认停止", passed: "通过", pending: "待处理", failed: "失败", stale: "已过期", changes_requested: "需修改", ready: "就绪", accepted: "已验收", rejected: "已拒绝", not_required: "不要求", unknown: "未知", execution_unconfirmed: "执行待确认" };
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value : "未知";
@@ -42,6 +42,8 @@ export function TaskWorkspace() {
   const [refreshing, setRefreshing] = useState(false);
   const actionInFlight = useRef(false);
   const [actingTaskId, setActingTaskId] = useState("");
+  const [rejectTask, setRejectTask] = useState<Task | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; resolve: (v: boolean) => void } | null>(null);
   const askConfirm = (message: string) => new Promise<boolean>((resolve) => setConfirmDialog({ message, resolve }));
   const closeConfirm = (v: boolean) => setConfirmDialog((cur) => { if (cur) cur.resolve(v); return null; });
@@ -121,8 +123,10 @@ export function TaskWorkspace() {
   const projects = payload.projects || [];
   const counts = payload.actionCounts || {};
 
-  const act = async (task: Task, action: TaskAction) => {
+  const act = async (task: Task, action: TaskAction, reason = "") => {
     if (actionInFlight.current) return;
+    if (action === "reject" && !reason.trim()) { setRejectTask(task); setRejectReason(""); return; }
+    if (action === "verify" && !(await askConfirm(`确认验收任务“${text(task.title)}”？将以人工身份验收当前交付版本。`))) return;
     if (action === "start" && !(await askConfirm(`将任务“${text(task.title)}”设为执行中？这里只更新任务状态，不会自动启动或唤醒 Agent；请在关联会话继续处理。`))) return;
     if (action === "cancel" && !(await askConfirm(managementCancelConfirmation(text(task.title))))) return;
     if (action === "archive" && !(await askConfirm(`确认归档任务“${text(task.title)}”？任务将从列表隐藏，历史会保留；请保存详情链接以便取消归档。`))) return;
@@ -131,10 +135,11 @@ export function TaskWorkspace() {
     setNotice("");
     setActionError("");
     try {
-      const response = await fetch(`/api/control/tasks/${encodeURIComponent(task.id)}/actions`, { method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Action": "delegate" }, body: JSON.stringify({ action }) });
+      const response = await fetch(`/api/control/tasks/${encodeURIComponent(task.id)}/actions`, { method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Action": "delegate" }, body: JSON.stringify({ action, reason, subject_ref: task.currentSubject, contract_revision: task.contractRevision }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "任务操作失败");
-      setNotice(action === "start" ? "任务已设为执行中，请在关联会话继续处理。" : action === "cancel" ? managementCancelNotice : action === "archive" ? "任务已归档，当前详情中可取消归档。" : "已取消归档，任务重新显示在列表中。");
+      setNotice(action === "verify" ? "已人工验收通过。" : action === "reject" ? "已驳回，可重新处理；原因已保留。" : action === "start" ? "任务已设为执行中，请在关联会话继续处理。" : action === "cancel" ? managementCancelNotice : action === "archive" ? "任务已归档，当前详情中可取消归档。" : "已取消归档，任务重新显示在列表中。");
+      setRejectTask(null);
       if (action === "archive") update({ task: task.id, tab: "overview" });
       setPollTick((current) => current + 1);
     } catch (cause) {
@@ -145,7 +150,26 @@ export function TaskWorkspace() {
     }
   };
 
+  const acceptPage = async () => {
+    if (actionInFlight.current || loading) return;
+    const items = tasks.filter(task => task.responsibilityQueue === "independent_acceptance").map(task => ({ task_id: task.id, subject_ref: task.currentSubject, contract_revision: task.contractRevision }));
+    if (!items.length || !(await askConfirm(`确认人工批量验收本页 ${items.length} 条就绪任务？每条均核对当前交付与契约，已变化的任务会跳过并报告。`))) return;
+    actionInFlight.current = true;
+    setActingTaskId("batch"); setActionError(""); setNotice("");
+    try {
+      const response = await fetch("/api/control/tasks/acceptance", { method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Action": "delegate" }, body: JSON.stringify({ items }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "批量验收失败");
+      setNotice(`已验收 ${body.accepted_count} 条。`);
+      const failures = body.results.filter((item: { accepted: boolean }) => !item.accepted);
+      if (failures.length) setActionError(failures.map((item: { task_id: string; error: string }) => `${item.task_id}：${item.error}`).join("；"));
+      setPollTick(current => current + 1);
+    } catch (cause) { setActionError(cause instanceof Error ? cause.message : "批量验收失败"); }
+    finally { actionInFlight.current = false; setActingTaskId(""); }
+  };
+
   return <>
+    {rejectTask && <div className="task-reject-dialog" role="dialog" aria-modal="true" aria-labelledby="reject-title"><form onSubmit={event => { event.preventDefault(); void act(rejectTask, "reject", rejectReason); }}><h2 id="reject-title">驳回：{text(rejectTask.title)}</h2><label htmlFor="reject-reason">驳回原因（必填）</label><textarea id="reject-reason" autoFocus required maxLength={1000} value={rejectReason} onChange={event => setRejectReason(event.target.value)} /><button type="button" disabled={Boolean(actingTaskId)} onClick={() => setRejectTask(null)}>取消</button><button disabled={Boolean(actingTaskId) || !rejectReason.trim()}>确认驳回</button></form></div>}
     {confirmDialog && (
       <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000}} onClick={() => closeConfirm(false)}>
         <div style={{background:"#fff",borderRadius:12,padding:"24px 28px",maxWidth:440,boxShadow:"0 10px 40px rgba(0,0,0,0.2)",fontSize:14,lineHeight:1.6}} onClick={e => e.stopPropagation()}>
@@ -162,6 +186,7 @@ export function TaskWorkspace() {
     <section className="task-main"><header className="task-header"><div><p>LOCAL CONTROL API</p><h1>任务工作区</h1><small>任务事实、证据与活动均来自本地 Control API。</small></div><button disabled={refreshing || loading} onClick={() => { setRefreshing(true); setPollTick(current => current + 1); }}>{refreshing ? "刷新中…" : "刷新"}</button></header>
       <section className="task-stats" aria-label="任务统计">{([['planned','新建'],['in_progress','执行中'],['execution_unconfirmed','执行待确认'],['executor_evidence','执行者待补证'],['execution_recovery','维护者待处置'],['independent_acceptance','独立待验收'],['completed','管理已收口'],['all','全部']] as const).map(([bucket, label]) => <button className={state.bucket === bucket ? "selected" : ""} key={bucket} onClick={() => update({ bucket, page: 1 })}><strong>{counts[bucket] ?? "未知"}</strong><span>{label}</span>{bucket === "independent_acceptance" && payload.oldestAcceptanceCloseHours != null && <small>最早收尾距今 {payload.oldestAcceptanceCloseHours} 小时</small>}</button>)}</section>
       <section className="task-filters"><select value={state.project} onChange={(event) => update({ project: event.target.value, page: 1 })}><option value="all">全部项目</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.label}</option>)}</select><input value={state.query} onChange={(event) => update({ query: event.target.value, page: 1 })} placeholder="搜索标题、ID 或目标" /><span>共 {payload.total ?? "未知"} 条</span></section>
+      {state.bucket === "independent_acceptance" && <button disabled={Boolean(actingTaskId) || loading || !tasks.length} onClick={() => void acceptPage()}>批量验收本页就绪任务</button>}
       {notice && <p role="status">{notice}</p>}{actionError && <p className="task-error" role="alert">{actionError}</p>}{error && <p className="task-error" role="status">{error}</p>}<div className="task-table-wrap"><table className="task-table"><thead><tr><th>状态</th><th>任务名称</th><th>项目</th><th>当前阶段</th><th>Token</th><th>更新时间</th><th>操作</th></tr></thead><tbody>{loading && !tasks.length ? <tr><td colSpan={7}>正在加载真实任务摘要…</td></tr> : tasks.length ? tasks.map((task) => {
         const actions = taskActions(task) as TaskRowAction[];
         return <tr key={task.id} className={state.task === task.id ? "selected" : ""} onClick={() => update({ task: task.id, tab: "overview" })}>
@@ -190,13 +215,13 @@ function DetailOverview({ fetch }: { fetch: DetailFetch | null }) {
   const tokenTotal = task.tokenUsage ? `${formatTokens(task.tokenUsage.totalTokens)} Token` : "暂无归属";
   const inputTokens = task.tokenUsage ? `${formatTokens(task.tokenUsage.usage.input)}（其中缓存 ${formatTokens(task.tokenUsage.usage.cachedInput)}）` : "暂无归属";
   const outputTokens = task.tokenUsage ? `${formatTokens(task.tokenUsage.usage.output)}（其中推理 ${formatTokens(task.tokenUsage.usage.reasoning)}）` : "暂无归属";
-  return <div className="detail-content">{stop && <section aria-label="执行停止状态"><h3>执行停止状态</h3><p>{stop.requestLabel} · {stop.executionLabel}</p><p>{stop.detail}</p></section>}<h3>目标</h3><p>{text(task.goal)}</p><dl>{[["关联会话", text(task.sessionId)], ["客户端", text(task.agent)], ["当前步骤", task.currentStep], ["下一步", task.nextAction], ["阻塞", task.blocker], ["执行环境", task.executionEnvironment], ["Git 分支", task.workspaceBranch], ["Workspace", task.workspace], ["Token 总计", tokenTotal], ["输入 Token", inputTokens], ["输出 Token", outputTokens]].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{text(value)}</dd></div>)}{taskAxes(task).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{labels[text(value)] || text(value)}</dd></div>)}</dl><h3>需处理原因</h3><ul>{task.actionReasons?.length ? task.actionReasons.map((reason) => <li key={reason.code}>{reason.label}{reason.detail ? `：${reason.detail}` : ""}</li>) : <li>当前无需要处理原因</li>}</ul></div>;
+  return <div className="detail-content">{stop && <section aria-label="执行停止状态"><h3>执行停止状态</h3><p>{stop.requestLabel} · {stop.executionLabel}</p><p>{stop.detail}</p></section>}<h3>目标</h3><p>{text(task.goal)}</p><dl>{[["验收来源", (task.acceptanceRecord as { source?: string })?.source], ["验收身份", (task.acceptanceRecord as { actor?: { id?: string } })?.actor?.id], ["关联会话", text(task.sessionId)], ["客户端", text(task.agent)], ["当前步骤", task.currentStep], ["下一步", task.nextAction], ["阻塞", task.blocker], ["执行环境", task.executionEnvironment], ["Git 分支", task.workspaceBranch], ["Workspace", task.workspace], ["Token 总计", tokenTotal], ["输入 Token", inputTokens], ["输出 Token", outputTokens]].map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{text(value)}</dd></div>)}{taskAxes(task).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{labels[text(value)] || text(value)}</dd></div>)}</dl><h3>需处理原因</h3><ul>{task.actionReasons?.length ? task.actionReasons.map((reason) => <li key={reason.code}>{reason.label}{reason.detail ? `：${reason.detail}` : ""}</li>) : <li>当前无需要处理原因</li>}</ul></div>;
 }
 function Evidence({ fetch }: { fetch: DetailFetch | null }) {
   const task = fetch?.value ?? null;
   if (!task) return null;
   const evidenceLabels: Record<string, string> = { 证据: "尚未提交证据", 测试: "尚未提交测试", 改动文件: "未记录", 验证摘要: "暂无记录", 审查摘要: "暂无记录" };
-  const rows: Array<[string, unknown]> = [["Revision", task.revision], ["Subject", task.currentSubject?.value || task.currentSubject?.type], ["证据", task.evidence], ["测试", task.tests], ["改动文件", task.changedFiles], ["验证摘要", (task as Record<string, unknown>).verificationClaims], ["审查摘要", (task as Record<string, unknown>).reviewAttestations]];
+  const rows: Array<[string, unknown]> = [["Revision", task.revision], ["Subject", task.currentSubject?.value || task.currentSubject?.type], ["证据", task.evidence], ["测试", task.tests], ["改动文件", task.changedFiles], ["验收记录", task.acceptanceRecords], ["验证摘要", (task as Record<string, unknown>).verificationClaims], ["审查摘要", (task as Record<string, unknown>).reviewAttestations]];
   return <div className="detail-content">{rows.map(([title, values]) => {
     const emptyLabel = evidenceLabels[title] || "未记录";
     return <section key={title}><h3>{title}</h3><ul>{Array.isArray(values) && values.length ? values.map((value, index) => <li key={index}>{typeof value === "string" ? value : JSON.stringify(value)}</li>) : !Array.isArray(values) && values ? <li>{String(values)}</li> : <li>{values === undefined || values === null ? "未记录" : emptyLabel}</li>}</ul></section>;

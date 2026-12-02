@@ -1,5 +1,6 @@
 import { eventFingerprint, idempotentEventFields } from "./task-event-identity.mjs";
 import { eventStore } from "./task-event-store.mjs";
+import { autoAcceptanceEvent, readAcceptancePolicy } from "./acceptance-policy.mjs";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -654,6 +655,19 @@ export function recordTaskEvent(input, options = {}) {
   }
   mkdirSync(dirname(taskEventsPath), { recursive: true });
   const derivedEvents = derivedCompletionEvents(current, next, event);
+  if (next && ["task.close", "task.report", "requirement.reported", "verification.reported"].includes(event.type)) {
+    const candidate = autoAcceptanceEvent(next, readAcceptancePolicy(), event.created_at);
+    if (candidate) {
+      const automatic = normalizeEvent(candidate, next);
+      automatic.contract_revision = next.contractRevision || 1;
+      const accepted = applyEvent(next, automatic);
+      automatic.previous_state = auditState(next);
+      automatic.new_state = auditState(accepted);
+      nextTasks = nextTasks.map(task => task.id === next.id ? accepted : task);
+      next = accepted;
+      derivedEvents.push(automatic);
+    }
+  }
   appendTaskEvents([event, ...derivedEvents]);
   if (next) {
     // Keep removed records available for historical recovery; loadTasks hides them from views.

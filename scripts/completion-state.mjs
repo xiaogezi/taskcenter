@@ -95,10 +95,11 @@ export function normalizeCompletionEvent(input, currentSubject = null) {
     close_verifications: Array.isArray(input.close_verifications)
       ? input.close_verifications.slice(0, 30).map((item) => alignSubject(normalizeVerificationClaim(item, occurredAt), item))
       : [],
+    ...(input.close_all_requirements !== undefined ? { close_all_requirements: input.close_all_requirements } : {}),
     review_attestation: alignSubject(normalizeReview(input.review_attestation, occurredAt), input.review_attestation),
     review_cycle: normalizeReviewCycle(input.review_cycle, occurredAt),
     diagnostic_observation: normalizeDiagnosticObservation(input.diagnostic_observation, occurredAt),
-    acceptance_record: normalizeAcceptance(input.acceptance_record, occurredAt),
+    acceptance_record: alignSubject(normalizeAcceptance(input.acceptance_record, occurredAt), input.acceptance_record),
     context_completion_id: text(input.context_completion_id, 200), authorization_id: text(input.authorization_id, 200), reason: text(input.reason, 1_000),
     actor: normalizeActorIdentity(input.actor, { type: input.agent && input.agent !== "unknown" ? "agent" : "other", id: input.session_id || (input.agent !== "unknown" ? input.agent : ""), provider: input.provider, session_id: input.session_id }),
     occurred_at: occurredAt,
@@ -146,7 +147,15 @@ export function applyCompletionEvent(task, event, previousTask = task) {
     next.verificationClaims = [...(next.verificationClaims || []), { ...claim, contract_revision: evidenceContractRevision(next, event, claim) }];
   }
   if (event.type === "task.close") {
-    for (const requirementResult of event.close_requirements || []) {
+    const shared = event.close_all_requirements;
+    if (shared && (!["passed", "failed"].includes(shared.status) || !strings(shared.evidence_refs, 30, 500).length)) throw failure("close_all_requirements 必须显式填写 passed/failed 和 evidence_refs。");
+    const explicit = event.close_requirements || [];
+    const results = shared ? [
+      ...criteria(next).filter(item => item.required && !explicit.some(result => result.requirement_id === item.id))
+        .map(item => ({ ...normalizeRequirementResult({ ...shared, requirement_id: item.id }, event.occurred_at || event.created_at), subject_ref: event.subject_ref || next.currentSubject })),
+      ...explicit,
+    ] : explicit;
+    for (const requirementResult of results) {
       next = applyCompletionEvent(next, {
         ...event,
         type: "requirement.reported",
@@ -278,7 +287,7 @@ export function withCompletionState(task) {
   const readiness = computeCompletionReadiness(migrated);
   const latest = migrated.acceptanceRecords.at(-1);
   let acceptanceStatus = latest?.outcome || (readiness.ready ? "ready" : "pending");
-  if (latest?.outcome === "accepted" && (!sameSubject(latest.subject_ref, migrated.currentSubject) || !sameContract(latest, migrated))) acceptanceStatus = "stale";
+  if (latest && (!sameAcceptanceSubject(migrated, latest.subject_ref) || !sameContract(latest, migrated))) acceptanceStatus = "stale";
   return { ...migrated, executionStatus: migrated.status, verificationStatus: verificationStatusOf(migrated), reviewStatus: reviewStatusOf(migrated), acceptanceStatus, completionReadiness: readiness };
 }
 
@@ -696,7 +705,7 @@ function validateAcceptance(task, record, outcome) {
   const policy = normalizeWorkspacePolicy(task.workspacePolicy, task.workflowProfile, task.reviewPolicy);
   if (policy.allowedAcceptanceSources.length && !policy.allowedAcceptanceSources.includes(record.source)) throw failure("Workspace Policy 不允许该验收来源。", 403);
   if (policy.allowedAcceptanceActors.length && !policy.allowedAcceptanceActors.includes(record.actor.id)) throw failure("Workspace Policy 不允许该验收身份。", 403);
-  if (outcome === "accepted" && !record.subject_ref) throw failure("accepted 验收必须绑定 SubjectReference。");
+  if (outcome === "accepted" && !record.subject_ref && !(task.workflowProfile === "fast" && !task.currentSubject)) throw failure("accepted 验收必须绑定 SubjectReference。");
 }
 
 function legacyAcceptance(task, event, outcome) {
@@ -734,6 +743,7 @@ function reviewStatusOf(task) {
 
 function reviewRequired(task) { return task.workflowProfile === "strict" || task.reviewPolicy === "required"; }
 export function sameSubject(left, right) { return Boolean(left && right && left.type === right.type && (left.value || "") === (right.value || "") && (left.repository || "") === (right.repository || "") && (left.branch || "") === (right.branch || "")); }
+export function sameAcceptanceSubject(task, subject) { return sameSubject(subject, task.currentSubject) || (task.workflowProfile === "fast" && !subject && !task.currentSubject); }
 
 function subjectFromRevision(currentSubject, revision, observedAt) {
   const value = text(revision, 500);
@@ -753,7 +763,9 @@ function alignImplicitRevisionSubject(normalized, raw, currentSubject, observedA
   if (raw.revision && currentSubject) {
     return { ...normalized, subject_ref: subjectFromRevision(currentSubject, raw.revision, observedAt) };
   }
-  return closeSubject ? { ...normalized, subject_ref: closeSubject } : normalized;
+  // Omitted bindings refer to the current delivery; explicit revisions still
+  // take the branch above so old evidence is never relabelled as current.
+  return closeSubject || currentSubject ? { ...normalized, subject_ref: closeSubject || currentSubject } : normalized;
 }
 function independent(left, right) {
   if (!left || !right) return true;

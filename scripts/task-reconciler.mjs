@@ -13,6 +13,7 @@ import { reconcileTasks, loadTasks, loadTaskById, recordTaskEvent, isContextShad
 import { inspectSessionStateAsync } from "./harnesses/codex-session.mjs";
 import { computeCompletionReadiness, sameSubject } from "./completion-state.mjs";
 import { isProcessTreeAlive } from "./process-tree.mjs";
+import { readAcceptancePolicy } from "./acceptance-policy.mjs";
 
 const ACTIVE_TASK_STATUSES = new Set(["planned", "in_progress", "blocked"]);
 const RECONCILABLE_TASK_STATUSES = new Set([...ACTIVE_TASK_STATUSES, "done_claimed", "verified", "cancelled"]);
@@ -64,7 +65,7 @@ function fingerprint(fields) {
 }
 
 let reconciling = false;
-export async function runReconciliation({ availableSessionIds = [], inspectSession = inspectSessionStateAsync, recordEvent = recordTaskEvent, maintenancePath = join(resolve(process.env.TASKCENTER_RUNTIME_DIR || join(import.meta.dirname, "../.local/runtime")), "ai-maintenance-state.json") } = {}) {
+export async function runReconciliation({ availableSessionIds = [], inspectSession = inspectSessionStateAsync, recordEvent = recordTaskEvent, endedSessionThresholdMs = readAcceptancePolicy().ended_session_threshold_ms, maintenancePath = join(resolve(process.env.TASKCENTER_RUNTIME_DIR || join(import.meta.dirname, "../.local/runtime")), "ai-maintenance-state.json") } = {}) {
   if (reconciling) return { reconciled: [], findings: [], actions: [], notifications: [], observedAt: new Date().toISOString() };
   reconciling = true;
   try {
@@ -110,6 +111,7 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
         ? task.executionReconciliation.basis
         : `run:${runs.at(-1).run_id}/${runs.at(-1).ended_reason}@${runs.at(-1).ended_at}`;
       if (!ACTIVE_TASK_STATUSES.has(task.status) && !sessionMissing) continue;
+      if (["planned", "in_progress"].includes(task.status) && terminal && endedSessionThresholdMs > 0 && Date.now() - Date.parse(terminal.at) < endedSessionThresholdMs) continue;
       const inactiveOwner = !sessionMissing && !sessionReadFailed && inactiveOwnerArchiveReady(task, terminal);
       if (inactiveOwner) basis = "owner_inactive";
       const state = sessionMissing ? "recovery_pending" : terminal || (!running.length && runs.length) ? "execution_unconfirmed" : "recovery_pending";

@@ -65,3 +65,5 @@ button { cursor: pointer; }
 .ai-event details { margin-top: 12px; }
 
 .ai-analysis textarea { display: block; width: 100%; margin: 10px 0; padding: 10px; border: 1px solid #dce1e9; border-radius: 6px; font: inherit; resize: vertical; }
+
+.task-reject-dialog { position: fixed; inset: 0; background: #0006; display: grid; place-items: center; z-index: 1000; }.task-reject-dialog form { background: white; border-radius: 12px; padding: 24px; width: min(90vw, 480px); }.task-reject-dialog textarea { display: block; width: 100%; min-height: 120px; margin: 12px 0; }.task-reject-dialog button { margin-right: 12px; }

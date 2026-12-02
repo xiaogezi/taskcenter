@@ -1,5 +1,7 @@
 import { SessionSwitchError, prepareSessionSwitch, confirmSessionSwitch, switchCheckpoint, readRecoveryCheckpoint } from "./session-switch.mjs";
 import { withCodexCompactionHost } from "./codex-compaction-host.mjs";
+import { recordHumanAcceptance, batchHumanAcceptance } from "./manual-acceptance.mjs";
+import { previewBacklog, executeBacklog } from "./backlog-maintenance.mjs";
 import {
   chmodSync,
   closeSync,
@@ -914,6 +916,19 @@ const server = createServer(async (request, response) => {
       });
       return;
     }
+    if (request.url === "/task-backlog" && ["GET", "POST"].includes(request.method)) {
+      if (request.method === "POST") verifyManualTaskAction(request);
+      const result = request.method === "POST" ? await executeBacklog(await readJsonBody(request)) : await previewBacklog();
+      sendJson(response, 200, result);
+      return;
+    }
+    if (request.method === "POST" && request.url === "/tasks/acceptance") {
+      verifyManualTaskAction(request);
+      const body = await readJsonBody(request);
+      const results = batchHumanAcceptance(body.items);
+      sendJson(response, 200, { results, accepted_count: results.filter(item => item.accepted).length });
+      return;
+    }
     // 人工操作端点：本机 UI 对任务的状态变更（开始/阻塞/声明完成/取消/移除）
     const taskActionMatch = request.method === "POST"
       ? request.url?.match(/^\/tasks\/([A-Za-z0-9._-]+)\/actions$/)
@@ -928,7 +943,7 @@ const server = createServer(async (request, response) => {
       }
       const currentTask = loadTasks().find((item) => item.id === taskId);
       if (action === "verify" && currentTask?.requirementId) verifyRequirementExists(currentTask.requirementId.replace(/^promoted-/, ""));
-      const result = await applyManualTaskAction(taskId, action, body.reason, body.expectedAt, body.estimatedEffortMinutes);
+      const result = await applyManualTaskAction(taskId, action, body.reason, body.expectedAt, body.estimatedEffortMinutes, body);
       const contextSync = await syncContextEvent(result.event, result.task, { isLocalTaskId });
       if (action === "verify" && result.task.requirementId) {
         const requirementId = result.task.requirementId.replace(/^promoted-/, "");
@@ -1356,17 +1371,17 @@ function verifyNoManagedExecution(task, targetSession, expectedEventId) {
     || maintenance.expected_event_id !== expectedEventId)) throw new TaskLedgerError(409, "维护宿主执行尚未结束。");
 }
 
-async function applyManualTaskAction(taskId, action, reason = "", expectedAt = "", estimatedEffortMinutes = undefined) {
+async function applyManualTaskAction(taskId, action, reason = "", expectedAt = "", estimatedEffortMinutes = undefined, expected = null) {
   const tasks = loadTasks();
   const task = tasks.find((item) => item.id === taskId);
   if (!task) {
     throw new TaskLedgerError(404, "任务不存在。");
   }
+  if (["verify", "reject"].includes(action) && task.contractVersion === "v2") {
+    return recordHumanAcceptance(taskId, action === "verify" ? "accepted" : "rejected", reason, expected);
+  }
   if (action === "verify" && task.status !== "done_claimed") {
     throw new TaskLedgerError(409, "只有已声明完成的任务可以验收。");
-  }
-  if (action === "verify" && task.contractVersion === "v2") {
-    throw new TaskLedgerError(409, "v2 任务必须通过独立授权的通用验收 API 完成最终验收。");
   }
   if (action === "archive" && !["done_claimed", "verified", "cancelled"].includes(task.status)) {
     if (task.status !== "in_progress" || task.cliRuns?.some(run => run.status === "active")) throw new TaskLedgerError(409, "任务仍有活跃执行或尚未开始，不能按孤儿任务归档。");

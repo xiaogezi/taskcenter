@@ -32,7 +32,7 @@ TaskCenter 是一个本地优先、核心协议与平台解耦的任务治理看
 
 这是 TaskCenter 后续设计、实现与改动的共同约束：明确本次工作的目标、范围、授权和验收条件；持久记录过程事实，支持核对后恢复；依据绑定当前工作对象、契约和产物版本的证据判定交付。执行方法可以在契约内调整，契约变更必须显式记录；结果未知时先核对再恢复或重试；验证强度与风险相称，完成声明不等于独立验收。
 
-PCA 管“依据什么做”，提供版本化规格与项目知识；TaskCenter 管“这次委托是否按约交付”，管理执行契约、任务生命周期与交付证据，最终验收由独立授权主体完成。模型选择、派发、工具执行、重试与终止由宿主和当前主模型负责。原则不要求恢复已退役编排，也不要求每个任务采用重型审批或自动 Review。
+PCA 管“依据什么做”，提供版本化规格与项目知识；TaskCenter 管“这次委托是否按约交付”，管理执行契约、任务生命周期与交付证据，最终验收由独立授权主体完成，包含用户已授权的 TaskCenter 就绪自动验收策略。模型选择、派发、工具执行、重试与终止由宿主和当前主模型负责。原则不要求恢复已退役编排，也不要求每个任务采用重型审批或自动 Review。
 
 后续改动应说明其如何服务契约、过程状态或交付证据，并遵守已有约束。Agent 执行规则见 [AGENTS.md](AGENTS.md#底层原则任务即契约)。
 
@@ -330,3 +330,25 @@ Apache License 2.0。参见 [LICENSE](LICENSE)。
 运行依赖不再包含 Codex SDK 或原生 CLI。方案 A 保留 vinext/React 页面和 Node 服务，移除 Next 编译器、Cloudflare/Wrangler/Workerd 及未使用的 Drizzle、Worker、Sites 模板链；页面直接引用 vinext 导出的兼容 API。类型检查使用 TypeScript，lint 使用已有 React、Hooks、无障碍和 TypeScript 插件。release 在完整构建后检查开发依赖预算，再裁剪开发/可选依赖，通过生产体积预算与隔离候选验证。详见 [轻量化方案及实施证据](docs/lightweight-tool-plan.md)。
 
 `npm run size:check` / `size:report` 检查已有构建，不重复构建或自动更新基线；全部资产、JS/CSS gzip、最大 JS chunk、服务端和完整开发依赖分别受累计 2% 预警、5% 失败约束。开发依赖统计排除 npm 根安装元数据及 Vite 缓存，真实包文件仍全部计入。release 额外检查实际生产依赖与单版本总量，复用旧 release 也重测目录和报告；锁文件、直接依赖和安装树禁止被移除的重依赖重新进入。`npm run verify:production:isolated`在临时目录验证裁剪后的六个页面、控制面、MCP、同步与 watcher，不读取真实 Codex 数据。未知平台/Node/npm 版本缺基线时失败，不能跳过检查；当前基线及未覆盖平台见方案文档。
+
+
+### 就绪自动收口与积压治理
+
+`config/acceptance-policy.json` 的 `auto_accept_ready` 默认开启。fast/standard 在 close、report 或补交验收/验证证据后，只有现有 `computeCompletionReadiness().ready` 为 true 才由平台追加 `acceptance.accepted`；strict 仍需人工验收。来源为 `task_platform`，身份为 `taskcenter-auto-accept`，记录当前 Subject 与契约版本，同一绑定只自动验收一次。Workspace Policy 的来源/身份限制继续生效。关闭开关并受控部署即可恢复只就绪、不自动验收的行为；也可由部署环境显式指定 `TASKCENTER_ACCEPTANCE_POLICY_PATH`。
+
+fast 既有契约允许无 Subject；此时验收保留空 Subject 并绑定任务与契约版本，不能把它解读为已核验某个 Git/产物版本。standard/strict 的 Subject 要求不变。独立证据调用省略 Subject 时绑定任务当前值，显式旧 revision/Subject 仍保留旧绑定，绝对本地路径仍不能作为 standard/strict 的唯一可移植证据。
+
+任务行和详情可“验收通过”或“驳回”（必须填写原因），独立待验收桶可批量验收本页就绪任务。人工操作经本机 Control API 来源/确认标记校验，复用通用验收事件和 Workspace Policy，来源 `human`。每项携带预览的 Subject 与契约版本，过期项拒绝并单独报告。详情显示验收来源与身份，证据页保留完整验收记录。驳回保留执行/证据事实、进入维护待处置，可重新处理或明确人工验收；同 Subject+契约的后续报告不会覆盖驳回。
+
+执行者可在 `taskcenter_task_close` 使用 `close_all_requirements: { status: "passed" | "failed", evidence_refs: ["可追溯证据引用"], note?: "说明" }` 明确报告全部 required 验收项，共享证据引用。逐项 `close_requirements` 优先；可选项不代填，未提供该参数时不推定通过，无证据拒绝批量声明。验证计划仍须提交实际 Verification Claim。迟到证据与契约修订规则不变。
+
+确定性对账核实宿主会话已经结束后，在策略 `ended_session_threshold_ms`（默认五分钟）之后标记执行待确认并提供原契约内恢复/收尾的下一步；不因任务陈旧就取消或伪造完成，忙碌会话、活跃 CLI 和维护宿主继续受保护。
+
+一次性存量处理通过运行中 Control API 串行落账，不另起写账本进程。先预览并保存计划，再执行；计划变化会拒绝，每项执行时再次核对绑定。过期且已结束的会话任务仅列出供人工确认，不自动取消。可在部署前用 `--offline --dry-run` 只读核对本地基线。
+
+```sh
+node scripts/task-backlog.mjs --dry-run --plan /tmp/taskcenter-backlog-plan.json
+node scripts/task-backlog.mjs --execute --plan /tmp/taskcenter-backlog-plan.json
+```
+
+批量撤销自动验收（维护者显式执行）：重新 dry-run 保存计划后，以 `--revoke-auto --execute --plan /tmp/taskcenter-backlog-plan.json` 执行。仅撤销当前仍由 `taskcenter-auto-accept` 验收的任务，追加 rejected 记录保留审计，不删除历史，不影响人工验收；同版本不会自动反弹。处理计数、来源和耗时写入现有 `data/task-reconcile.jsonl`，不记录正文。命令缺省输出摘要，`--full` 可查看逐项绑定/结果。

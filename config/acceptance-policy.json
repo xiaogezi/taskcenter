@@ -1,0 +1,4 @@
+{
+  "auto_accept_ready": true,
+  "ended_session_threshold_ms": 300000
+}

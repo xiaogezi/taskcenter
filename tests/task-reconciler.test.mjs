@@ -281,7 +281,7 @@ test("主动处置依据明确回合结束收口 Run，保持契约与归属并�
   await resetLedger();
   recordTaskEvent({ type: "task.create", task_id: "auto-ended", session_id: "auto-session", title: "待恢复", goal: "保留目标", status: "in_progress" });
   const terminal = { type: "task_complete", turn_id: "turn-1", at: new Date(Date.now() + 1000).toISOString() };
-  const options = { availableSessionIds: ["auto-session"], inspectSession: () => ({ busy: false, lastTerminal: terminal }) };
+  const options = { endedSessionThresholdMs: 0, availableSessionIds: ["auto-session"], inspectSession: () => ({ busy: false, lastTerminal: terminal }) };
   const first = await runReconciliation(options);
   const task = loadTasks()[0];
   assert.equal(first.actions.length, 1);
@@ -297,6 +297,22 @@ test("主动处置依据明确回合结束收口 Run，保持契约与归属并�
   recordTaskEvent({ type: "task.resume", task_id: task.id, session_id: task.sessionId }, { authorizedResume: true });
   assert.equal(loadTasks()[0].executionReconciliation, null);
   assert.equal(loadTasks()[0].runs.at(-1).ended_at, "");
+});
+
+test("会话结束阈值前保留运行，超过阈值转为执行待确认而不伪造完成", async () => {
+  await resetLedger();
+  recordTaskEvent({ type: "task.create", task_id: "threshold", session_id: "threshold", status: "planned", goal: "阈值验证" });
+  const task = loadTasks()[0];
+  const started = new Date(Date.now() - 600000).toISOString();
+  await writeFile(envPaths.TASKCENTER_TASK_LEDGER_PATH, JSON.stringify([{ ...task, createdAt: started, runs: [{ run_id: "threshold-run", session_id: "threshold", started_at: started, ended_at: "" }] }]));
+  const recent = { type: "task_complete", turn_id: "threshold-turn", at: new Date().toISOString() };
+  const inspectSession = async () => ({ busy: false, lastTerminal: recent });
+  await runReconciliation({ availableSessionIds: ["threshold"], inspectSession, endedSessionThresholdMs: 300000 });
+  assert.ok(!loadTasks()[0].runs.at(-1).ended_at);
+  await runReconciliation({ availableSessionIds: ["threshold"], inspectSession, endedSessionThresholdMs: 0 });
+  assert.equal(loadTasks()[0].executionReconciliation.state, "execution_unconfirmed");
+  assert.equal(loadTasks()[0].status, "planned");
+  assert.notEqual(loadTasks()[0].acceptanceStatus, "accepted");
 });
 
 test("异步核对期间任务更新时不写入过期运行事实", async () => {
@@ -336,7 +352,7 @@ test("只有当前Run的完整版本证据才补齐完成声明，失败与旧�
   const options = { availableSessionIds: [base.sessionId], inspectSession: () => ({ busy: false }) };
   assert.equal((await runReconciliation(options)).actions[0].action, "delivery_reconciled");
   assert.equal(loadTasks()[0].status, "done_claimed");
-  assert.notEqual(loadTasks()[0].acceptanceStatus, "accepted");
+  assert.equal(loadTasks()[0].acceptanceStatus, "accepted");
   assert.deepEqual((await runReconciliation(options)).actions, []);
   await resetLedger();
   await writeFile(envPaths.TASKCENTER_TASK_LEDGER_PATH, JSON.stringify([{ ...base, requirementResults: [{ ...base.requirementResults[0], checked_at: "2000-01-01T00:00:00Z" }] }]));
@@ -361,7 +377,7 @@ test("执行已关闭但缺证据，来源缺失后仍保留补证据待办并�
   assert.ok(!loadTasks()[0].archivedAt);
   recordTaskEvent({ type: "task.close", task_id: "followup", session_id: "followup", status: "done_claimed", close_requirements: [{ requirement_id: "final", status: "passed", evidence_refs: ["artifact:final-list"] }] });
   assert.equal(loadTasks()[0].completionReadiness.ready, true);
-  assert.equal(loadTasks()[0].acceptanceStatus, "ready");
+  assert.equal(loadTasks()[0].acceptanceStatus, "accepted");
   assert.ok(!queryFindings().some(item => item.code === "evidence_follow_up"));
 });
 

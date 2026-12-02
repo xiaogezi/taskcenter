@@ -14,7 +14,7 @@ export const idempotentEventFields = [
   "verification_plan", "revision", "requirement_result", "verification_claim", "review_attestation", "review_cycle",
   "phase", "transition", "activity_source", "activity_id", "review_cycle_id",
   "diagnostic_observation", "execution_observation",
-  "close_requirements", "close_verifications",
+  "close_requirements", "close_verifications", "close_all_requirements",
   "context_completion_id", "authorization_id", "reason", "actor", "subject_ref", "acceptance_record", "workspace_policy",
 ];
 
