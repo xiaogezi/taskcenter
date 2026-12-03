@@ -25,6 +25,24 @@ test("提醒预算只读取显式当前 rollout，忽略旧会话与同 ID 的�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("普通聊天提醒跨读取上限丢弃一条超长记录后继续计预算", async () => {
+  const root = await mkdtemp(join(tmpdir(), "notice-budget-oversized-"));
+  const id = "notice-oversized";
+  const path = join(root, `${id}.jsonl`);
+  try {
+    const meta = JSON.stringify({ type: "session_meta", payload: { id } }) + "\n";
+    const oversized = JSON.stringify({ payload: "x".repeat(6 * 1024 * 1024) });
+    await writeFile(path, meta + oversized);
+    assert.equal((await readCurrentSessionBudget(id, root, path, {})).source, "unavailable");
+    assert.equal((await readCurrentSessionBudget(id, root, path, {})).source, "unavailable");
+    await appendFile(path, '\n{"type":"compacted"}\n{"type":"compacted"}\n');
+    const ready = await readCurrentSessionBudget(id, root, path, {});
+    assert.equal(ready.compaction_count, 2);
+    assert.deepEqual(ready.recommendation_reasons, ["second_compaction"]);
+    assert.equal((await readCurrentSessionBudget(id, root, path, {})).compaction_count, 2);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("任务准备到期时返回未知的建议预算，迟到读取仍可完成", async () => {
   const task = { workflowProfile: "fast" };
   let complete;
