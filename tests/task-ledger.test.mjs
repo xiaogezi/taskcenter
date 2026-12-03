@@ -266,7 +266,7 @@ test("Control API 精确查询只包装目标，完成与转交仍保留归属�
     assert.equal(counts.loadTasks, 0); assert.equal(counts.loadVisibleTasks, 0); assert.equal(counts.loadTaskById, 4);
     console.log(JSON.stringify({ exact_query_call_counts: counts }));
     profiler.disconnect(); process.exit(0);
-  `], { cwd: root, env: { ...process.env, TASKCENTER_CONTROL_PORT: String(39_000 + process.pid % 1000), TASKCENTER_JEV_ROUTING: "0", TASKCENTER_AI_OBSERVER_DISABLED: "1", TASKCENTER_RUNTIME_DIR: join(tempDir, "count-runtime") }, timeout: 15_000 }).toString();
+  `], { cwd: root, env: { ...process.env, TASKCENTER_CONTROL_PORT: String(39_000 + process.pid % 1000), TASKCENTER_RUNTIME_DIR: join(tempDir, "count-runtime") }, timeout: 15_000 }).toString();
   context.diagnostic(output.trim());
 });
 
@@ -419,7 +419,6 @@ async function startControlServer(options = {}) {
     env: {
       ...process.env,
       TASKCENTER_CONTROL_PORT: "0",
-      TASKCENTER_JEV_ROUTING: "0",
       TASKCENTER_SESSIONS_ROOT: join(tempDir, "sessions"),
       TASKCENTER_MODEL_RATES_PATH: join(tempDir, "model-rates.json"),
       TASKCENTER_RUNTIME_DIR: join(tempDir, "runtime"),

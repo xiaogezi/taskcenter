@@ -73,7 +73,7 @@ const base = `http://127.0.0.1:${port}`;
 const hook = join(rootPath, "scripts", "taskcenter-hook.mjs");
 const server = spawn(process.execPath, ["scripts/control-server.mjs"], {
   cwd: root,
-  env: { ...process.env, ...paths, TASKCENTER_CONTROL_PORT: String(port), TASKCENTER_DISABLE_LIVE_SESSION_RECONCILIATION: "1", TASKCENTER_JEV_ROUTING: "0" },
+  env: { ...process.env, ...paths, TASKCENTER_CONTROL_PORT: String(port), TASKCENTER_DISABLE_LIVE_SESSION_RECONCILIATION: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });
 
