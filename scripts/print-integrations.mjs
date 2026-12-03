@@ -2,6 +2,7 @@
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessionIdPattern } from "./session-allowlist.mjs";
 
 const defaultRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -71,6 +72,16 @@ export function codexHooks(root = defaultRoot) {
         },
       ],
     },
+  };
+}
+
+export function codexSessionNoticeHook(sessionId, root = defaultRoot) {
+  if (!sessionIdPattern.test(sessionId)) throw new Error("试点 Session ID 无效。");
+  const script = commandQuote(resolve(root, "scripts", "taskcenter-hook.mjs"));
+  return {
+    type: "command",
+    command: `node ${script} session-notice --agent codex --pilot-session ${sessionId.toLowerCase()}`,
+    timeout: 1,
   };
 }
 
@@ -175,6 +186,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     ? resolve(process.argv[rootFlag + 1])
     : defaultRoot;
   const commands = cliCommands(root);
+  const noticeFlag = process.argv.indexOf("--session-notice");
+  if (noticeFlag >= 0) {
+    printSection("Codex UserPromptSubmit pilot hook", codexSessionNoticeHook(process.argv[noticeFlag + 1], root));
+    process.exit(0);
+  }
 
   console.log(`TaskCenter root: ${root}`);
   console.log("These values are printed only. Merge them with existing user configuration; do not overwrite unrelated hooks.");

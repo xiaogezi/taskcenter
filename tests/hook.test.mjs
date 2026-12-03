@@ -10,6 +10,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { isTrustedInspectionEntry } from "../scripts/trusted-cli-identity.mjs";
 import { inspectionBatch } from "../scripts/inspection-command.mjs";
 import { boundedResponse } from "../scripts/bounded-response.mjs";
@@ -70,10 +72,11 @@ const fixtureMcpToken = "test".repeat(16);
 await writeFile(paths.TASKCENTER_MCP_TOKEN_PATH, fixtureMcpToken, { mode: 0o600 });
 const port = 39_000 + (process.pid % 1_000);
 const base = `http://127.0.0.1:${port}`;
+const noticeSession = "019f0000-0000-7000-8000-0000000000ce";
 const hook = join(rootPath, "scripts", "taskcenter-hook.mjs");
 const server = spawn(process.execPath, ["scripts/control-server.mjs"], {
   cwd: root,
-  env: { ...process.env, ...paths, TASKCENTER_CONTROL_PORT: String(port), TASKCENTER_DISABLE_LIVE_SESSION_RECONCILIATION: "1" },
+  env: { ...process.env, ...paths, TASKCENTER_CONTROL_PORT: String(port), TASKCENTER_DISABLE_LIVE_SESSION_RECONCILIATION: "1", TASKCENTER_SESSION_NOTICE_PILOT: noticeSession },
   stdio: ["ignore", "pipe", "pipe"],
 });
 
@@ -236,6 +239,116 @@ await waitForReady();
 after(async () => {
   server.kill("SIGTERM");
   await rm(tempDir, { recursive: true, force: true });
+});
+
+test("桌面提醒 Hook 与可信 MCP 领取只消费旧任务的一次机会", async context => {
+  const cwd = "/work";
+  const transcript = join(paths.TASKCENTER_SESSIONS_ROOT, `rollout-pilot-${noticeSession}.jsonl`);
+  const payload = { session_id: noticeSession, cwd, hook_event_name: "UserPromptSubmit", turn_id: "turn-pilot", transcript_path: transcript };
+  const saveRollout = async (thread_source = "user", compactions = 0) => writeFile(transcript, [
+    { type: "session_meta", payload: { id: noticeSession, cwd, thread_source, source: "vscode", originator: "Codex Desktop" } },
+    ...Array.from({ length: compactions }, () => ({ type: "compacted" })),
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const hookCall = (extra = {}, url = base) => runHook("session-notice", "codex", { ...payload, ...extra }, ["--pilot-session", noticeSession], url);
+  const silent = async (extra, url) => {
+    const outcome = await hookCall(extra, url);
+    assert.equal(outcome.code, 0, outcome.stderr);
+    assert.equal(outcome.stdout, "");
+  };
+  const offer = async () => {
+    const outcome = await hookCall({ prompt: "用户正文仅留在本轮" });
+    assert.equal(outcome.code, 0, outcome.stderr);
+    assert.ok(outcome.stdout, "expected notice context");
+    const { additionalContext } = JSON.parse(outcome.stdout).hookSpecificOutput;
+    assert.doesNotMatch(additionalContext, /用户正文仅留在本轮/);
+    assert.ok(Buffer.byteLength(additionalContext) <= 1024);
+    return JSON.parse(additionalContext.split("\n").at(-1));
+  };
+  const taskEvent = async body => {
+    const response = await fetch(`${base}/task-events`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Task": "mcp" },
+      body: JSON.stringify({ session_id: noticeSession, workspace: cwd, ...body }),
+    });
+    const outcome = await response.json();
+    assert.equal(outcome.accepted, true, outcome.error);
+    return outcome.task.id;
+  };
+  const create = title => taskEvent({ type: "task.create", title, goal: title, plan: ["implement"], scope: [title],
+    non_goals: [], acceptance_criteria: ["pass"], contract_version: "v2", workflow_profile: "fast", review_policy: "recommended" });
+  const finish = task_id => taskEvent({ type: "task.update", task_id, status: "done_claimed", evidence: ["fixture completion"] });
+  await mkdir(paths.TASKCENTER_SESSIONS_ROOT, { recursive: true });
+  await saveRollout();
+  await writeFile(join(tempDir, "session_index.jsonl"), JSON.stringify({ id: noticeSession, thread_name: "试点聊天" }) + "\n");
+  await runHook("session-start", "codex", payload);
+  await silent();
+  await finish(await create("第一次交付"));
+  await silent();
+  const oldTask = await create("仍有独立验收待办的桌面试点第二次交付");
+  await saveRollout("user", 2);
+  const paired = await offer();
+  assert.equal(paired.candidate.kind, "handoff");
+  assert.equal(paired.candidate.reason, "second_compaction");
+  assert.equal(paired.fallback.kind, "next_goal");
+  await silent({ prompt: "Automation: First run\nAutomation ID: fixture" });
+  for (const source of ["automation", "subagent", "unknown"]) {
+    await saveRollout(source);
+    await silent();
+  }
+  await saveRollout();
+  await silent({ agent_id: "fixture-subagent" });
+  await silent({ transcript_path: join(tempDir, "archived", `rollout-pilot-${noticeSession}.jsonl`) });
+  await silent({}, "http://127.0.0.1:1");
+  const legacyRequests = [];
+  const legacy = createServer((request, response) => {
+    legacyRequests.push(new URL(request.url, "http://localhost").pathname);
+    response.writeHead(404).end();
+  });
+  await new Promise(resolve => legacy.listen(0, "127.0.0.1", resolve));
+  context.after(() => legacy.close());
+  await silent({}, `http://127.0.0.1:${legacy.address().port}`);
+  assert.deepEqual(legacyRequests, ["/session-notice/prepare"]);
+  await finish(oldTask);
+  const next = await offer();
+  assert.equal(next.task_id, oldTask);
+  assert.equal(next.session_title, "试点聊天");
+  assert.equal(next.pending_action, "verify_acceptance");
+  assert.equal(next.candidate.kind, "next_goal");
+  assert.notEqual(next.candidate.key, paired.fallback.key);
+  assert.equal((await offer()).candidate.key, next.candidate.key, "读取、普通续问不消耗领取机会");
+  assert.equal(existsSync(join(tempDir, "session-notices.sqlite")), false);
+
+  const client = new Client({ name: "session-notice-test", version: "1" });
+  context.after(() => client.close());
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ["scripts/taskcenter-mcp.mjs"], cwd: root,
+    env: Object.fromEntries(Object.entries({ ...process.env, ...paths, TASKCENTER_CONTROL_URL: base, TASKCENTER_SESSION_NOTICE_PILOT: noticeSession })
+      .filter(([key]) => !["TASKCENTER_CALLER_SESSION_ID", "CODEX_SESSION_ID", "CODEX_THREAD_ID"].includes(key))),
+  }));
+  const claim = async (key, sessionId = noticeSession) => JSON.parse((await client.callTool({
+    name: "taskcenter_session_notice_claim", arguments: { key }, _meta: { "taskcenter/sessionId": sessionId },
+  })).content[0].text).claimed;
+  const unauthenticated = await fetch(`${base}/session-notice/claim`, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Task": "mcp" },
+    body: JSON.stringify({ session_id: noticeSession, key: next.candidate.key }),
+  });
+  assert.equal(unauthenticated.status, 403);
+  assert.equal(await claim(paired.fallback.key), false);
+  assert.equal(await claim(next.candidate.key, "019f0000-0000-7000-8000-0000000000cf"), false);
+  assert.equal((await runHook("pre-tool-use", "codex", { ...payload, tool_name: "mcp__taskcenter__taskcenter_session_notice_claim" })).code, 0);
+  assert.equal((await runHook("pre-tool-use", "codex", { ...payload, tool_name: "exec_command", tool_input: { cmd: "touch change" } })).code, 2);
+  assert.deepEqual((await Promise.all(Array.from({ length: 4 }, () => claim(next.candidate.key)))).sort(), [false, false, false, true]);
+  assert.equal(existsSync(join(tempDir, "session-notices.sqlite")), true);
+  await silent();
+  const restarted = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+    import { createSessionNotice } from "./scripts/session-notice.mjs";
+    import { join } from "node:path";
+    const [session, workspace, transcript] = process.argv.slice(1);
+    const fresh = createSessionNotice({
+      pilotSession: session, sessionsRoot: process.env.TASKCENTER_SESSIONS_ROOT,
+      databasePath: join(process.env.TASKCENTER_TASK_LEDGER_PATH, "..", "session-notices.sqlite"),
+    });
+    console.log(JSON.stringify(await fresh.prepare(session, workspace, transcript, () => true)));
+  `, noticeSession, cwd, transcript], { cwd: root, env: { ...process.env, ...paths } });
+  assert.deepEqual(JSON.parse(restarted.stdout), { session_id: noticeSession, candidate: null });
 });
 
 test("预算到限仍允许实现验证提交及任务更新，prepare 返回绑定，关闭后 L0 仍可读取", async () => {

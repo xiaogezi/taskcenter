@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 增加默认关闭的 Codex 桌面普通聊天换会话提醒试点，支持当前会话候选和本机一次性领取。
+
 - 收紧新工具调用冷归档与新建归档目录的本机访问权限；保留文件只读，不改历史归档。
 
 - 修复 Context 同步测试污染正式审计，增加 10 MiB / 两份历史轮转；对账日志使用独立原子去重快照并增加 20 MiB / 两份历史轮转。

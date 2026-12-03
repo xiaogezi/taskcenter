@@ -5,7 +5,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findSessionPathAsync } from "../scripts/session-cli.mjs";
 import { boundedResponse } from "../scripts/bounded-response.mjs";
-import { budgetSnapshot, readPreparationBudget, readRequestBudget } from "../scripts/request-budget.mjs";
+import { budgetSnapshot, readCurrentSessionBudget, readPreparationBudget, readRequestBudget } from "../scripts/request-budget.mjs";
+
+test("提醒预算只读取显式当前 rollout，忽略旧会话与同 ID 的其他文件", async () => {
+  const root = await mkdtemp(join(tmpdir(), "notice-budget-"));
+  const current = "notice-current";
+  const previous = "notice-previous";
+  const path = join(root, `valid-${current}.jsonl`);
+  const content = id => JSON.stringify({ type: "session_meta", payload: { id } }) + "\n";
+  const compacted = '{"type":"compacted"}\n'.repeat(2);
+  try {
+    await writeFile(path, content(current));
+    await writeFile(join(root, `other-${current}.jsonl`), content(current) + compacted);
+    await writeFile(join(root, `${previous}.jsonl`), content(previous) + compacted);
+    const task = { sessionHistory: [previous] };
+    assert.equal((await readCurrentSessionBudget(current, root, path, task)).compaction_count, 0);
+    await appendFile(path, compacted);
+    assert.deepEqual((await readCurrentSessionBudget(current, root, path, task)).recommendation_reasons, ["second_compaction"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test("任务准备到期时返回未知的建议预算，迟到读取仍可完成", async () => {
   const task = { workflowProfile: "fast" };

@@ -352,6 +352,23 @@ node scripts/task-backlog.mjs --dry-run --plan /tmp/taskcenter-unarchive-plan.js
 node scripts/task-backlog.mjs --unarchive-auto --execute --plan /tmp/taskcenter-unarchive-plan.json
 ```
 
+### Codex 桌面换会话提醒试点
+
+默认关闭。选定一个实际的普通 Codex 桌面 Session，在隔离控制实例与测试 TaskCenter MCP 的环境中
+设置相同的 `TASKCENTER_SESSION_NOTICE_PILOT=<session-id>`。运行
+`node scripts/print-integrations.mjs --session-notice <session-id>`，把输出的单个命令合并到测试 Codex home 的
+`UserPromptSubmit`，同一 action 只保留一份。由维护者确认 Hook 信任，并让测试 Hook 和 TaskCenter MCP
+使用隔离控制地址及同一测试实例的运行目录。移除该 Hook 即可停止提醒。
+
+提醒只在身份、登记工作区和当前活跃 transcript 一致时生成。已有两个符合条件的任务后，
+模型才会对本轮独立目标考虑建议另开。并存的交接候选仍需本轮能指出返工和可恢复节点。
+现有任务门禁和独立验收继续适用。超时、结果不明、宿主身份不符合、没有候选时安静继续。
+冷缓存预算每轮最多读取当前 transcript 的 4 MiB，追平后才使用预算信号。
+
+SQLite 领取记录位于任务账本旁的 `session-notices.sqlite`，每会话、旧任务、种类和策略版本各一条。
+保留记录跨进程重启、任务归档和恢复，随实例数据保留周期管理。控制日志的 `session_notice`
+事件只记录候选、领取、重复抑制或失败，桌面展示以真实会话观察为准。
+
 ### 阶段一维护：多客户端、分页与工具事件冷归档
 
 `stale_inactive` 适用于所有客户端的 fast/standard/legacy 任务：默认七天未更新，排除 strict、blocked、有 blocker、活跃 CLI 和存活维护进程。仅 Codex 可根据已确认的会话文件缺失触发 `session_deleted`；未知客户端不据此推断删除。`/task-backlog` 的 Codex 探测最多并发 8，同次预览复用会话结果；既有 `archive_stale` / `unarchive_auto` 命令保留状态、契约和证据。

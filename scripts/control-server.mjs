@@ -68,6 +68,7 @@ import { normalizeSessionAllowlist, readSessionAllowlist, sessionIdPattern, upda
 import { AiGovernanceError, readActivityPage, presentActivity, createGovernanceRunner, governanceSnapshot, agentGuidance } from "./ai-governance.mjs";
 import { recommendSessionLifecycle, machineHandoff } from "./session-lifecycle.mjs";
 import { readPreparationBudget, readRequestBudget } from "./request-budget.mjs";
+import { createSessionNotice } from "./session-notice.mjs";
 import { boundedResponse } from "./bounded-response.mjs";
 import { queryUsageReport } from "./usage-query.mjs";
 import { buildGovernanceMetrics, gateDenialSnapshot, recordGateDenial } from "./governance-metrics.mjs";
@@ -122,6 +123,12 @@ const inboxDecisions = loadJsonObject(inboxDecisionsPath);
 let syncing = null;
 const snapshotCache = new Map();
 const localMcpToken = loadOrCreateLocalMcpToken();
+const sessionNotice = createSessionNotice({
+  pilotSession: String(process.env.TASKCENTER_SESSION_NOTICE_PILOT || "").trim().toLowerCase(),
+  sessionsRoot,
+  databasePath: join(dirname(taskLedgerPath), "session-notices.sqlite"),
+  observe: (outcome, kind) => console.log(JSON.stringify({ event: "session_notice", outcome, kind })),
+});
 
 const startupContextReconciliation = reconcileContextShadowTasks();
 if (startupContextReconciliation.reconciled.length) {
@@ -283,6 +290,14 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === "GET" && request.url?.startsWith("/response-continue?")) {
       sendJson(response, 200, boundedResponse(null, { cursor: new URL(request.url, "http://localhost").searchParams.get("cursor") }));
+      return;
+    }
+    if (request.method === "GET" && request.url?.startsWith("/session-notice/prepare?")) {
+      const params = new URL(request.url, "http://localhost").searchParams;
+      const sessionId = params.get("session_id") || "";
+      const notice = await sessionNotice.prepare(sessionId, params.get("workspace") || "", params.get("transcript") || "",
+        () => !response.destroyed);
+      if (!response.destroyed) sendJson(response, 200, notice);
       return;
     }
     if (request.method === "GET" && request.url?.startsWith("/task-prepare?")) {
@@ -453,6 +468,13 @@ const server = createServer(async (request, response) => {
         session: { sessionId, gateExempt: body.enabled },
         selection,
       });
+      return;
+    }
+    if (request.method === "POST" && request.url === "/session-notice/claim") {
+      verifyBoundMcpRequest(request);
+      const body = await readJsonBody(request);
+      const outcome = await sessionNotice.claim(body.session_id, body.key, () => !response.destroyed);
+      if (!response.destroyed) sendJson(response, 200, outcome);
       return;
     }
     if (request.method === "POST" && request.url === "/gate-session-exemption/status") {

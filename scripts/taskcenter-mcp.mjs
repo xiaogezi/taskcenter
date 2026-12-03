@@ -12,12 +12,14 @@ import { TASKCENTER_VERSION } from "./version.mjs";
 import { recommendTaskClose } from "./session-lifecycle.mjs";
 import { boundedResponse } from "./bounded-response.mjs";
 import { classifyGateDenial, evaluateGateDenials } from "./governance-metrics.mjs";
+import { sessionIdPattern } from "./session-allowlist.mjs";
 
 const controlServerUrl = process.env.TASKCENTER_CONTROL_URL || "http://127.0.0.1:3001";
 const acceptanceToken = process.env.TASKCENTER_ACCEPTANCE_TOKEN || "";
 const localMcpTokenPath = resolve(process.env.TASKCENTER_MCP_TOKEN_PATH || join(import.meta.dirname, "..", ".local", "runtime", "mcp-token"));
 const server = new McpServer({ name: "taskcenter-task-server", version: TASKCENTER_VERSION });
 const toolRegistry = schemaToolRegistry(server, process.env.TASKCENTER_MCP_SCHEMA_MODE || "compact");
+const noticePilot = String(process.env.TASKCENTER_SESSION_NOTICE_PILOT || "").trim().toLowerCase();
 const verificationKind = z.enum(["test", "build", "lint", "static_check", "device", "manual", "security", "performance", "other"]);
 const taskReuseDecision = z.enum(["reuse", "create_new", "uncertain"]);
 const operationalResponseMode = z.enum(["summary", "full"]).default("full");
@@ -434,6 +436,17 @@ toolRegistry.register("taskcenter_task_prepare", {
   inputSchema: z.object({ session_id: z.string().min(1).max(200) }).strict(),
 }, async ({ session_id }) => queryEndpoint(`/task-prepare?session_id=${encodeURIComponent(session_id)}`));
 
+if (sessionIdPattern.test(noticePilot)) {
+  toolRegistry.register("taskcenter_session_notice_claim", {
+    description: "领取本轮普通聊天提醒。仅 claimed=true 时在正常回复建议一次。",
+    inputSchema: z.object({ key: z.string().uuid() }).strict(),
+  }, async ({ key }, extra) => {
+    const { sessionId } = resolveTrustedMcpSession(extra);
+    if (sessionId !== noticePilot) return result({ claimed: false });
+    return postLocal("/session-notice/claim", { session_id: sessionId, key, response_mode: "full" }, AbortSignal.timeout(500));
+  });
+}
+
 for (const operation of ["prepare", "confirm"]) {
   toolRegistry.register(`taskcenter_session_switch_${operation}`, {
     description: operation === "prepare"
@@ -607,10 +620,10 @@ async function postCore(path, input) {
   }
 }
 
-async function postLocal(path, input) {
+async function postLocal(path, input, signal) {
   const { response_mode: responseModeValue = "summary", ...body } = input;
   try {
-    const response = await fetch(`${controlServerUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Task": "mcp", "X-TaskCenter-MCP-Token": readLocalMcpToken() }, body: JSON.stringify(body) });
+    const response = await fetch(`${controlServerUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Task": "mcp", "X-TaskCenter-MCP-Token": readLocalMcpToken() }, body: JSON.stringify(body), signal });
     return writeResult(await readJson(response), responseModeValue);
   } catch (e) {
     return result({ error: "TASKCENTER_REQUEST_FAILED", message: e.message, ...(e.code ? { code: e.code } : {}), ...(e.statusCode ? { http_status: e.statusCode } : {}), ...(e.requestId ? { request_id: e.requestId } : {}) });

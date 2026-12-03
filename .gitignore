@@ -51,6 +51,7 @@ next-env.d.ts
 /data/ai-activity.jsonl
 /data/ai-activity.jsonl.1
 /data/task-ledger.json
+/data/session-notices.sqlite*
 /data/task-event-ids.json
 /data/task-reconcile.jsonl
 /data/task-reuse-decisions.jsonl

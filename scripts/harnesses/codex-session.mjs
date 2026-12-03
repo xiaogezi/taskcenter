@@ -80,8 +80,7 @@ export function isSubagentSession(sessionId, agent, event = {}) {
   return Boolean(metadata && (metadata.thread_source === "subagent" || metadata.source?.subagent));
 }
 
-export function readSessionMetadata(sessionId) {
-  const path = findSessionPath(sessionId);
+export function readSessionMetadata(sessionId, path = findSessionPath(sessionId)) {
   if (!path) return null;
   let descriptor;
   try {

@@ -14,6 +14,7 @@ Object.assign(process.env, {
   TASKCENTER_GOVERNANCE_HEALTH_PATH: join(root, "governance-worker-health.json"),
   TASKCENTER_MCP_TOKEN_PATH: join(root, "mcp-token"),
   TASKCENTER_CONTROL_URL: "http://127.0.0.1:1",
+  TASKCENTER_SESSION_NOTICE_PILOT: "",
   TASKCENTER_DISABLE_LIVE_SESSION_RECONCILIATION: "1",
 });
 // Individual fixtures own their child lifetimes. Cleanup after their after hooks.

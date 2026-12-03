@@ -45,6 +45,18 @@ export async function readRequestBudget(sessionId, root, task = null) {
   return result;
 }
 
+export async function readCurrentSessionBudget(sessionId, root, path, task) {
+  // The pilot advances only through the supplied rollout and bounds each refresh.
+  const key = `${root}:${sessionId}:${path}`;
+  let pending = inFlight.get(key);
+  if (!pending) {
+    pending = readSessionBudget(sessionId, root, path, 4 * 1024 * 1024)
+      .finally(() => inFlight.delete(key));
+    inFlight.set(key, pending);
+  }
+  return budgetSnapshot(await pending, task);
+}
+
 export async function readPreparationBudget(task, read, waitMs = 400) {
   const started = performance.now();
   let timer;
@@ -59,9 +71,10 @@ export async function readPreparationBudget(task, read, waitMs = 400) {
   }
 }
 
-async function readSessionBudget(sessionId, root) {
-  let state = cache.get(`${root}:${sessionId}`);
-  const path = state?.path || await findSessionPathAsync(sessionId, root);
+async function readSessionBudget(sessionId, root, suppliedPath = "", maxBytes = Infinity) {
+  const key = suppliedPath ? `${root}:${sessionId}:${suppliedPath}` : `${root}:${sessionId}`;
+  let state = cache.get(key);
+  const path = suppliedPath || state?.path || await findSessionPathAsync(sessionId, root);
   if (!path) return null;
   const info = await stat(path);
   const identity = `${info.dev}:${info.ino}`;
@@ -69,7 +82,7 @@ async function readSessionBudget(sessionId, root) {
     state = { path, identity, offset: 0, requests: [], compactions: 0, lastUsage: "", sessionId: null };
   }
   if (info.size > state.offset) {
-    const result = await consumeJsonl(path, { start: state.offset, end: info.size - 1, onLine: (line) => {
+    const result = await consumeJsonl(path, { start: state.offset, end: Math.min(info.size, state.offset + maxBytes) - 1, onLine: (line) => {
       let record;
       try { record = JSON.parse(line); } catch { return; }
       consumeBudgetRecord(state, record);
@@ -77,9 +90,9 @@ async function readSessionBudget(sessionId, root) {
     state.offset = result.offset;
     state.hash = await jsonlCheckpointFingerprint(path, state.offset);
   }
-  if (!cache.has(`${root}:${sessionId}`) && cache.size >= 64) cache.delete(cache.keys().next().value);
-  cache.set(`${root}:${sessionId}`, state);
-  return state.sessionId === sessionId ? state : null;
+  if (!cache.has(key) && cache.size >= 64) cache.delete(cache.keys().next().value);
+  cache.set(key, state);
+  return state.sessionId === sessionId && (!suppliedPath || info.size === state.offset) ? state : null;
 }
 
 export function budgetSnapshot(state, task = null) {

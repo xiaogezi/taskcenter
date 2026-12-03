@@ -178,11 +178,12 @@ export function loadVisibleTasks() {
 }
 
 // Gate requests need one Session; hydrate completion/timing only after selecting it.
-export function loadVisibleSessionTasks(sessionId) {
-  const merges = loadSessionMerges();
-  const canonical = resolveSessionAlias(sessionId, merges);
+export function loadVisibleSessionTasks(sessionId, { exact = false } = {}) {
+  const merges = exact ? {} : loadSessionMerges();
+  const canonical = exact ? sessionId : resolveSessionAlias(sessionId, merges);
   return readLedger()
-    .filter(task => task.status !== "removed" && !task.archivedAt && !isContextShadowTask(task) && resolveSessionAlias(task.sessionId, merges) === canonical)
+    .filter(task => task.status !== "removed" && !task.archivedAt && !isContextShadowTask(task)
+      && (exact ? task.sessionId : resolveSessionAlias(task.sessionId, merges)) === canonical)
     .map(task => hydrateTask(task, canonical));
 }
 
