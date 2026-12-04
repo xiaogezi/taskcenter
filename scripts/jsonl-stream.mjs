@@ -17,7 +17,7 @@ export async function consumeJsonl(path, options = {}) {
   let offset = start;
   let lines = 0;
   let skippedOversizedLines = 0;
-  let oversized = false;
+  let oversized = options.resumeOversizedLine === true;
 
   for await (const chunk of stream) {
     let cursor = 0;
@@ -45,7 +45,9 @@ export async function consumeJsonl(path, options = {}) {
     }
   }
 
-  return { offset, lines, skippedOversizedLines };
+  const discardingOversizedLine = options.trackOversizedLine === true && oversized;
+  if (discardingOversizedLine) offset += lineBytes;
+  return { offset, lines, skippedOversizedLines, ...(discardingOversizedLine ? { discardingOversizedLine } : {}) };
 }
 
 export async function jsonlCheckpointFingerprint(path, offset, maxBytes = 4096) {

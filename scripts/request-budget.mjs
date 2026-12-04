@@ -82,17 +82,23 @@ async function readSessionBudget(sessionId, root, suppliedPath = "", maxBytes = 
     state = { path, identity, offset: 0, requests: [], compactions: 0, lastUsage: "", sessionId: null };
   }
   if (info.size > state.offset) {
-    const result = await consumeJsonl(path, { start: state.offset, end: Math.min(info.size, state.offset + maxBytes) - 1, onLine: (line) => {
-      let record;
-      try { record = JSON.parse(line); } catch { return; }
-      consumeBudgetRecord(state, record);
-    } });
+    const result = await consumeJsonl(path, {
+      start: state.offset, end: Math.min(info.size, state.offset + maxBytes) - 1,
+      // A bounded read may end in a discarded line. Keep moving to its newline without parsing the suffix.
+      trackOversizedLine: Boolean(suppliedPath), resumeOversizedLine: state.discardingOversizedLine,
+      onLine: (line) => {
+        let record;
+        try { record = JSON.parse(line); } catch { return; }
+        consumeBudgetRecord(state, record);
+      },
+    });
     state.offset = result.offset;
+    state.discardingOversizedLine = result.discardingOversizedLine;
     state.hash = await jsonlCheckpointFingerprint(path, state.offset);
   }
   if (!cache.has(key) && cache.size >= 64) cache.delete(cache.keys().next().value);
   cache.set(key, state);
-  return state.sessionId === sessionId && (!suppliedPath || info.size === state.offset) ? state : null;
+  return state.sessionId === sessionId && (!suppliedPath || (!state.discardingOversizedLine && info.size === state.offset)) ? state : null;
 }
 
 export function budgetSnapshot(state, task = null) {
