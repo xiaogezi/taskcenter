@@ -13,7 +13,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  security_refresh:
+    name: Refresh lockfile for patched transitive dependencies
+    if: contains(github.event.head_commit.message, 'security: pin patched transitive dependencies')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+
+      - name: Regenerate lockfile from explicit safe overrides
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Install regenerated lockfile
+        run: npm ci
+
+      - name: Verify patched transitive versions
+        run: npm ls cross-spawn terser satori
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Commit generated lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- package-lock.json; then
+            git add package-lock.json
+            git commit -m "security: lock patched transitive dependencies"
+            git push origin HEAD:refs/heads/chore/taskcenter-code-reduction
+          else
+            echo "Lockfile already matches the explicit overrides."
+          fi
+
   validate:
+    needs: security_refresh
+    if: always() && (needs.security_refresh.result == 'success' || needs.security_refresh.result == 'skipped')
     name: Validate on ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -40,6 +86,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - name: Setup Node.js
