@@ -121,7 +121,9 @@ export class TaskEventStore {
     const descriptor = openSync(this.source, "r"), block = Buffer.allocUnsafe(64 * 1024);
     let checked = 0;
     try {
-      for (const row of this.db.prepare("SELECT position,bytes,sha256 FROM source_blocks ORDER BY position").iterate()) {
+      // Keep StatementSync strongly reachable until the source-prefix scan finishes.
+      const sourceBlockRows = this.db.prepare("SELECT position,bytes,sha256 FROM source_blocks ORDER BY position");
+      for (const row of sourceBlockRows.iterate()) {
         const bytes = readSync(descriptor, block, 0, row.bytes, row.position);
         if (bytes !== row.bytes || createHash("sha256").update(block.subarray(0, bytes)).digest("hex") !== row.sha256) return false;
         checked += bytes;
@@ -226,7 +228,9 @@ export class TaskEventStore {
     if (type) { where.push("type=?"); args.push(type); }
     if (switches) where.push("is_switch=1");
     if (since) { where.push("recorded_at>=?"); args.push(since); }
-    for (const row of this.db.prepare(`SELECT payload FROM events${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq`).iterate(...args)) yield JSON.parse(row.payload);
+    // Keep StatementSync alive across generator yields; do not chain prepare().iterate().
+    const eventRows = this.db.prepare(`SELECT payload FROM events${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq`);
+    for (const row of eventRows.iterate(...args)) yield JSON.parse(row.payload);
   }
   recentTaskEvents(taskId, limit = 100) {
     this.sync();
