@@ -5,7 +5,8 @@
     "app/**/route.ts!",
     "app/layout.tsx!",
     "scripts/{dev-live,taskcenter-control,taskcenter-detached-launch,taskcenter-hook,taskcenter-mcp,taskcenter-mcp-launcher,control-server,watch-codex,metrics-worker,task-event-retention,task-event-migration,task-recovery-preview,task-backlog,gate-denial-report,scheduled-report-probe,usage-report,vinext-cli,prod-server,sync-codex,sync-test,run-tests,print-integrations,mcp-schema-budget,artifact-size-budget,verify-production,check-whitespace,kimi-context-hook,kimi-run}.mjs!",
-    "tests/**/*.test.mjs"
+    "tests/**/*.test.mjs",
+    "tests/task-detail-browser.mjs"
   ],
   "project": [
     "app/**/*.{mjs,ts,tsx}!",
@@ -13,6 +14,7 @@
     "lib/**/*.mjs!",
     "scripts/**/*.mjs!",
     "tests/**/*.mjs",
-    "*.config.{mjs,ts}!"
+    "*.config.{mjs,ts}!",
+    "app/**/*.css!"
   ]
 }

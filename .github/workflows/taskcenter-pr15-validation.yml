@@ -73,12 +73,10 @@ jobs:
 
       - name: Analyze dead code (full graph)
         if: matrix.run_knip
-        continue-on-error: true
         run: npm run analyze:dead-code
 
       - name: Analyze dead code (production graph)
         if: matrix.run_knip
-        continue-on-error: true
         run: npm run analyze:dead-code:production
 
       - name: Audit production dependencies

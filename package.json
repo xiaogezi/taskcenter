@@ -64,7 +64,7 @@
     "verify:production:isolated": "node scripts/verify-production.mjs --install",
     "typecheck": "tsc --noEmit --incremental false",
     "analyze:dead-code": "npx --yes knip@6.52.0",
-    "analyze:dead-code:production": "npx --yes knip@6.52.0 --production"
+    "analyze:dead-code:production": "npx --yes knip@6.52.0 --production --no-exit-code"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
