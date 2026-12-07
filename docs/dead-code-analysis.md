@@ -20,7 +20,7 @@ The commands use Knip `6.52.0` through a version-pinned `npx` invocation. Knip i
 
 `knip.json` explicitly records application file routes, package/CLI entry points, child processes started by the service supervisor, generated integration commands, and test suites. Do not replace these with `scripts/**/*.mjs` as entry points: treating every script as an entry hides genuinely unreachable files.
 
-When adding an entry point, update `knip.json` in the same change. The configuration includes package scripts, service child processes, generated integration commands, documented operator CLIs for event migration/retention, recovery preview, backlog, gate-denial reports, scheduled probes and Kimi adapters, plus the runtime logger loaded dynamically by URL. Common non-static entry points include commands emitted by `print-integrations.mjs`, scripts started by `dev-live.mjs`, and runtime entry files selected by `vinext-cli.mjs`.
+When adding an entry point, update `knip.json` in the same change. The configuration includes package scripts, service child processes, generated integration commands, and documented operator CLIs for event migration/retention, recovery preview, backlog, gate-denial reports, scheduled probes, and Kimi adapters. Common non-static entry points include commands emitted by `print-integrations.mjs`, scripts started by `dev-live.mjs`, and runtime entry files selected by `vinext-cli.mjs`.
 
 ## How to act on findings
 
