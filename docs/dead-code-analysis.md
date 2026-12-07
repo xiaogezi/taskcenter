@@ -43,4 +43,4 @@ The initial scan found 26 exports with no consumer in the full repository graph.
 - Repeated temporary path construction in the ledger and Hook test fixtures now uses the existing runtime-isolation helper.
 - Confirmed unused internal exports were made private; an orphaned event-reader was removed.
 - The one-off Session-merge repair utility is retained under `archive/`, excluded from runtime scripts, and requires an explicit opt-in plus `TASKCENTER_HISTORICAL_RECOVERY_ROOT` pointing outside the current repository. The target must contain an isolated `data/` copy; repository data and symlinks back into the repository are rejected.
-- Changelog: not required. This is developer maintenance and an internal refactor; it does not change public APIs, persisted formats, security boundaries, or release behavior.
+- Changelog: updated for the historical recovery CLI relocation and its explicit safety requirements. The remaining enum, Knip, SQLite iterator and test-fixture refactors do not change public MCP schemas or persisted task formats.
