@@ -75,6 +75,18 @@ async function startService(options = {}) {
     console.log("TaskCenter 已在运行：http://localhost:3000");
     return;
   }
+  const running = readManagedProcess();
+  if (running) {
+    throw new Error("TaskCenter 管理进程仍在启动或异常，请稍后重试；若持续失败请查看 .local/logs/web.log。");
+  }
+  const occupied = [];
+  for (const port of new Set([dashboardPort, controlPort])) {
+    if (await isPortBusy(port)) occupied.push(port);
+  }
+  if (occupied.length) {
+    throw new Error(`启动失败：端口 ${occupied.join("、")} 仍被占用。已保留进程记录，未终止未知进程；请核对监听者身份。`);
+  }
+
   const startup = options.release
     ? { mode: "release", release: options.release }
     : resolveStartupRelease(readJson(activeReleasePath), {
@@ -86,15 +98,13 @@ async function startService(options = {}) {
     throw new Error("启动失败：项目依赖未安装，请先在 TaskCenter 目录运行 npm ci。");
   }
 
-  const running = readManagedProcess();
-  if (running) {
-    throw new Error("TaskCenter 管理进程仍在启动或异常，请稍后重试；若持续失败请查看 .local/logs/web.log。");
-  }
+  // Recheck after building a bootstrap release; keep ownership evidence
+  // if either service port appeared while we waited.
   if (options.requireVacant) await requireVacantRuntime();
-  cleanupRuntimeFiles();
   if (await isPortBusy(dashboardPort) || await isPortBusy(controlPort)) {
-    throw new Error(`启动失败：${dashboardPort} 或 ${controlPort} 端口已被其他程序占用。`);
+    throw new Error(`启动失败：${dashboardPort} 或 ${controlPort} 端口已被占用；保留原进程记录。`);
   }
+  cleanupRuntimeFiles();
   rotateLog();
 
   const launched = spawn(process.execPath, ["scripts/taskcenter-detached-launch.mjs"], {
