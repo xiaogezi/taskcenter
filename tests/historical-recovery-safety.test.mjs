@@ -96,7 +96,7 @@ test("historical recovery updates only the external copy and appends its audit r
   const ledgerPath = join(data, "task-ledger.json");
   writeFileSync(ledgerPath, JSON.stringify([{ id: "task-1", sessionId: "old", status: "removed", updatedAt: "2026-01-01T00:00:00.000Z" }]));
   writeFileSync(join(data, "session-merges.json"), JSON.stringify({ aliases: ["old"], canonicalSessionId: "canonical" }));
-  writeFileSync(join(data, "task-events.jsonl"), `${JSON.stringify({ task_id: "task-1", event_id: "event-1", status: "in_progress", created_at: "2026-01-02T00:00:00.000Z" })}\\n`);
+  writeFileSync(join(data, "task-events.jsonl"), JSON.stringify({ task_id: "task-1", event_id: "event-1", status: "in_progress", created_at: "2026-01-02T00:00:00.000Z" }) + String.fromCharCode(10));
 
   const result = run({ root });
   assert.equal(result.status, 0, result.stderr);
@@ -105,7 +105,7 @@ test("historical recovery updates only the external copy and appends its audit r
   assert.equal(task.sessionId, "canonical");
   assert.equal(task.status, "in_progress");
   assert.equal(task.lastEventId, "event-1");
-  const [audit] = readFileSync(join(data, "task-reconcile.jsonl"), "utf8").trim().split("\\n").map(JSON.parse);
+  const [audit] = readFileSync(join(data, "task-reconcile.jsonl"), "utf8").trim().split(String.fromCharCode(10)).map(JSON.parse);
   assert.equal(audit.type, "task.reconcile.recovery");
   assert.equal(audit.tasks[0].id, "task-1");
 });
