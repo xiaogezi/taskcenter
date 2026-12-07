@@ -89,6 +89,38 @@ test("映射和审计写入收紧已有文件权限至0600", async (t) => {
   }
 });
 
+test("本地事件的 PCA 同步结果不被辅助审计故障改写", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "bridge-audit-offline-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const blocked = join(dir, "audit.jsonl");
+  const old = process.env.TASKCENTER_CONTEXT_AUDIT_PATH;
+  let bridge;
+  try {
+    process.env.TASKCENTER_CONTEXT_AUDIT_PATH = blocked;
+    bridge = await import(`../scripts/context-bridge.mjs?offline=${Date.now()}`);
+  } finally {
+    if (old === undefined) delete process.env.TASKCENTER_CONTEXT_AUDIT_PATH;
+    else process.env.TASKCENTER_CONTEXT_AUDIT_PATH = old;
+  }
+  const task = { id: "local", contextTaskId: "context-id", workspace: "/work" };
+  const event = { type: "task.report", event_id: "report" };
+
+  // An occupied audit lock does not delay or misreport a successful PCA write.
+  await mkdir(blocked + ".lock");
+  const options = { ...bridgeOptions([], []), audit: true };
+  const started = Date.now();
+  assert.deepEqual(await bridge.syncContextEvent(event, task, options),
+    { status: "synced", contextTaskId: "context-id", auditStatus: "unavailable" });
+  assert.ok(Date.now() - started < 1_000);
+
+  // If the PCA path itself is also inaccessible, preserve that exact outcome.
+  await rm(blocked + ".lock", { recursive: true });
+  await mkdir(blocked);
+  options.callTool = async () => { throw new Error("PCA directory unavailable"); };
+  assert.deepEqual(await bridge.syncContextEvent(event, task, options),
+    { status: "failed", error: "PCA directory unavailable", auditStatus: "unavailable" });
+});
+
 test("真实stdio调用卡住时超时关闭Context子进程", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "bridge-cancel-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

@@ -53,24 +53,30 @@ export async function syncContextEvent(event, task, options = {}) {
   if (!task?.id || !event?.event_id) return { status: "skipped", reason: "missing_task_or_event" };
 
   const started = performance.now();
+  let result;
   try {
-    const result = await withTimeout((signal) => sync(event, task, {
+    result = await withTimeout((signal) => sync(event, task, {
       callTool: async (...args) => {
         signal.throwIfAborted();
-        const result = await (options.callTool || callTool)(...args, { signal });
+        const value = await (options.callTool || callTool)(...args, { signal });
         signal.throwIfAborted();
-        return result;
+        return value;
       },
       loadMap: options.loadMap || loadMap,
       saveMap: options.saveMap || saveMap,
       isLocalTaskId: options.isLocalTaskId,
     }), options.timeoutMs || timeoutMs);
-    if (options.audit !== false) appendAudit({ event, task, ...result, elapsedMs: Math.round(performance.now() - started) });
-    return result;
   } catch (error) {
-    const message = String(error?.message || error).slice(0, 500);
-    if (options.audit !== false) appendAudit({ event, task, status: "failed", error: message, elapsedMs: Math.round(performance.now() - started) });
-    return { status: "failed", error: message };
+    result = { status: "failed", error: String(error?.message || error).slice(0, 500) };
+  }
+  if (options.audit === false) return result;
+  try {
+    // This event is already in the TaskCenter ledger. Failure to append the
+    // auxiliary trace must not rewrite the sync outcome or duplicate the audit.
+    appendAudit({ event, task, ...result, elapsedMs: Math.round(performance.now() - started) }, { lockTimeoutMs: 0 });
+    return result;
+  } catch {
+    return { ...result, auditStatus: "unavailable" };
   }
 }
 
@@ -385,7 +391,7 @@ function saveMap(value) {
   renameSync(temp, mapPath);
 }
 
-function appendAudit(value) {
+function appendAudit(value, options) {
   const failureCode = String(value.error || "").match(/\b(?:CORE_TASK_REQUIRED|CORE_REVISION_MISMATCH|CORE_RECOVERY_REQUIRED|CORE_TIMEOUT|USER_ATTESTATION_REQUIRED|IDEMPOTENCY_CONFLICT)\b/)?.[0]
     || (String(value.error || "").includes("超时") ? "CONTEXT_TIMEOUT" : "SYNC_FAILED");
   appendRotatingAudit(auditPath, {
@@ -401,7 +407,7 @@ function appendAudit(value) {
     ...(value.packetDigest ? { packetDigest: value.packetDigest } : {}),
     ...(value.idempotent ? { idempotent: true } : {}),
     createdAt: new Date().toISOString(),
-  }, 10 * 1024 * 1024);
+  }, 10 * 1024 * 1024, options);
 }
 
 async function withTimeout(operation, ms) {
