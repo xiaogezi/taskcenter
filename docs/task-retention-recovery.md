@@ -35,7 +35,7 @@ node scripts/task-recovery-preview.mjs /backup/task-ledger.json /backup/task-eve
 
 `complete=true` 仅表示源文件完整读取且未检测到变化，不代表任务可自动恢复。预览不是可直接写回的完整任务投影；Session 别名、字段演进、外部验收与合入证据必须人工核对。没有明确状态证据的任务保持未知，不能默认标记完成。
 
-恢复前保留完整账本、事件、Session 登记/别名与 reconcile 日志备份，先在隔离副本核对候选。当前交付不自动恢复生产数据，也不提供覆盖现有任务的 apply 操作。旧 `recover-session-merge-tasks.mjs` 仅用于 Session 别名合并的历史特殊场景，会直接写入，不能当作通用恢复入口。
+恢复前保留完整账本、事件、Session 登记/别名与 reconcile 日志备份，先在隔离副本核对候选。当前交付不自动恢复生产数据，也不提供覆盖现有任务的 apply 操作。旧脚本已归档至 [`archive/recover-session-merge-tasks.mjs`](../archive/recover-session-merge-tasks.mjs)，仅用于 Session 别名合并的历史特殊场景，不是通用恢复入口。脚本默认禁用；仅可在隔离副本中显式设置 `TASKCENTER_ALLOW_HISTORICAL_RECOVERY=1` 并传入 `--confirm-historical-recovery` 后运行，禁止直接对生产数据执行。
 
 ## 容量与回滚边界
 

@@ -1,6 +1,11 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+// Historical one-off repair. It is archived and disabled unless explicitly opted in.
+if (process.env.TASKCENTER_ALLOW_HISTORICAL_RECOVERY !== "1" || process.argv[2] !== "--confirm-historical-recovery") {
+  throw new Error("历史恢复脚本默认禁用；仅在隔离副本中显式设置 TASKCENTER_ALLOW_HISTORICAL_RECOVERY=1 并传入 --confirm-historical-recovery 后运行。");
+}
+
 const root = resolve(import.meta.dirname, "..");
 const dataDir = join(root, "data");
 const ledgerPath = join(dataDir, "task-ledger.json");

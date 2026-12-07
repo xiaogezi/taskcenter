@@ -1,4 +1,4 @@
-import "./helpers/isolate-runtime.mjs";
+import { runtimePaths } from "./helpers/isolate-runtime.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -52,22 +52,22 @@ function assertAdapterL0(result, cmd, code, env = {}) {
 const root = new URL("../", import.meta.url);
 const rootPath = resolve(fileURLToPath(root));
 const tempDir = await realpath(await mkdtemp(join(tmpdir(), "taskcenter-hook-")));
-const paths = {
-  TASKCENTER_SESSIONS_ROOT: join(tempDir, "sessions"),
-  TASKCENTER_MCP_TOKEN_PATH: join(tempDir, "mcp-token"),
-  TASKCENTER_TASK_EVENTS_PATH: join(tempDir, "task-events.jsonl"),
-  TASKCENTER_TASK_LEDGER_PATH: join(tempDir, "task-ledger.json"),
-  TASKCENTER_TASK_EVENT_IDS_PATH: join(tempDir, "task-event-ids.json"),
-  TASKCENTER_TASK_RECONCILE_PATH: join(tempDir, "task-reconcile.jsonl"),
-  TASKCENTER_SESSION_REGISTRY_PATH: join(tempDir, "session-registry.json"),
-  TASKCENTER_GATE_SESSION_ALLOWLIST_PATH: join(tempDir, "gate-session-allowlist.json"),
-  TASKCENTER_DELEGATIONS_PATH: join(tempDir, "delegations.json"),
-  TASKCENTER_ROUTING_CONTROL_PATH: join(tempDir, "routing-control.json"),
-  TASKCENTER_MODEL_ROLE_CONFIG_PATH: join(tempDir, "model-roles.json"),
-  TASKCENTER_GATE_DENIALS_PATH: join(tempDir, "gate-denials.jsonl"),
-  TASKCENTER_AUTOMATION_MEMORY_CONFIG_PATH: join(tempDir, "automation-memory.json"),
-  TASKCENTER_AUTOMATION_MEMORY_STATE_ROOT: join(tempDir, "automation-memory-audit"),
-};
+const paths = runtimePaths(tempDir, {
+  TASKCENTER_SESSIONS_ROOT: "sessions",
+  TASKCENTER_MCP_TOKEN_PATH: "mcp-token",
+  TASKCENTER_TASK_EVENTS_PATH: "task-events.jsonl",
+  TASKCENTER_TASK_LEDGER_PATH: "task-ledger.json",
+  TASKCENTER_TASK_EVENT_IDS_PATH: "task-event-ids.json",
+  TASKCENTER_TASK_RECONCILE_PATH: "task-reconcile.jsonl",
+  TASKCENTER_SESSION_REGISTRY_PATH: "session-registry.json",
+  TASKCENTER_GATE_SESSION_ALLOWLIST_PATH: "gate-session-allowlist.json",
+  TASKCENTER_DELEGATIONS_PATH: "delegations.json",
+  TASKCENTER_ROUTING_CONTROL_PATH: "routing-control.json",
+  TASKCENTER_MODEL_ROLE_CONFIG_PATH: "model-roles.json",
+  TASKCENTER_GATE_DENIALS_PATH: "gate-denials.jsonl",
+  TASKCENTER_AUTOMATION_MEMORY_CONFIG_PATH: "automation-memory.json",
+  TASKCENTER_AUTOMATION_MEMORY_STATE_ROOT: "automation-memory-audit",
+});
 const fixtureMcpToken = "test".repeat(16);
 await writeFile(paths.TASKCENTER_MCP_TOKEN_PATH, fixtureMcpToken, { mode: 0o600 });
 const port = 39_000 + (process.pid % 1_000);

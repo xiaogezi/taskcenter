@@ -1,4 +1,4 @@
-import "./helpers/isolate-runtime.mjs";
+import { runtimePaths } from "./helpers/isolate-runtime.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -19,27 +19,25 @@ process.env.CODEX_HOME = join(tempDir, "codex");
 process.env.TASKCENTER_SESSIONS_ROOT = join(tempDir, "sessions");
 await mkdir(process.env.TASKCENTER_SESSIONS_ROOT, { recursive: true });
 
-const envPaths = {
-  TASKCENTER_SESSION_SWITCH_PATH: join(tempDir, "session-switch.jsonl"),
-  TASKCENTER_TASK_EVENTS_PATH: join(tempDir, "task-events.jsonl"),
-  TASKCENTER_TASK_LEDGER_PATH: join(tempDir, "task-ledger.json"),
-  TASKCENTER_TASK_EVENT_IDS_PATH: join(tempDir, "task-event-ids.json"),
-  TASKCENTER_TASK_RECONCILE_PATH: join(tempDir, "task-reconcile.jsonl"),
-  TASKCENTER_TASK_REUSE_DECISIONS_PATH: join(tempDir, "task-reuse-decisions.jsonl"),
-  TASKCENTER_SESSION_REGISTRY_PATH: join(tempDir, "session-registry.json"),
-  TASKCENTER_SESSION_MERGES_PATH: join(tempDir, "session-merges.json"),
-  TASKCENTER_CONTEXT_TASK_MAP_PATH: join(tempDir, "context-task-map.json"),
-  TASKCENTER_CONTEXT_AUDIT_PATH: join(tempDir, "context-sync-events.jsonl"),
-  TASKCENTER_DELEGATIONS_PATH: join(tempDir, "delegations.json"),
-  TASKCENTER_ROUTING_CONTROL_PATH: join(tempDir, "routing-control.json"),
-  TASKCENTER_USAGE_REPORT_PATH: join(tempDir, "usage-report.json"),
-  TASKCENTER_GATE_SESSION_ALLOWLIST_PATH: join(tempDir, "gate-session-allowlist.json"),
-  TASKCENTER_MCP_TOKEN_PATH: join(tempDir, "mcp-token"),
-  TASKCENTER_AI_ACTIVITY_PATH: join(tempDir, "ai-activity.jsonl"),
-};
-for (const [key, value] of Object.entries(envPaths)) {
-  process.env[key] = value;
-}
+const envPaths = runtimePaths(tempDir, {
+  TASKCENTER_SESSION_SWITCH_PATH: "session-switch.jsonl",
+  TASKCENTER_TASK_EVENTS_PATH: "task-events.jsonl",
+  TASKCENTER_TASK_LEDGER_PATH: "task-ledger.json",
+  TASKCENTER_TASK_EVENT_IDS_PATH: "task-event-ids.json",
+  TASKCENTER_TASK_RECONCILE_PATH: "task-reconcile.jsonl",
+  TASKCENTER_TASK_REUSE_DECISIONS_PATH: "task-reuse-decisions.jsonl",
+  TASKCENTER_SESSION_REGISTRY_PATH: "session-registry.json",
+  TASKCENTER_SESSION_MERGES_PATH: "session-merges.json",
+  TASKCENTER_CONTEXT_TASK_MAP_PATH: "context-task-map.json",
+  TASKCENTER_CONTEXT_AUDIT_PATH: "context-sync-events.jsonl",
+  TASKCENTER_DELEGATIONS_PATH: "delegations.json",
+  TASKCENTER_ROUTING_CONTROL_PATH: "routing-control.json",
+  TASKCENTER_USAGE_REPORT_PATH: "usage-report.json",
+  TASKCENTER_GATE_SESSION_ALLOWLIST_PATH: "gate-session-allowlist.json",
+  TASKCENTER_MCP_TOKEN_PATH: "mcp-token",
+  TASKCENTER_AI_ACTIVITY_PATH: "ai-activity.jsonl",
+});
+Object.assign(process.env, envPaths);
 
 const {
   completeContextTasks,
