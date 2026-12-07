@@ -10,7 +10,7 @@ export class SessionSwitchError extends Error {
   constructor(message) { super(message); this.statusCode = 409; }
 }
 const fail = (message) => { throw new SessionSwitchError(message); };
-export const switchJournalPath = process.env.TASKCENTER_SESSION_SWITCH_PATH || join(process.env.TASKCENTER_TASK_LEDGER_PATH ? dirname(process.env.TASKCENTER_TASK_LEDGER_PATH) : join(import.meta.dirname, "..", "data"), "session-switch.jsonl");
+const switchJournalPath = process.env.TASKCENTER_SESSION_SWITCH_PATH || join(process.env.TASKCENTER_TASK_LEDGER_PATH ? dirname(process.env.TASKCENTER_TASK_LEDGER_PATH) : join(import.meta.dirname, "..", "data"), "session-switch.jsonl");
 
 function journal() {
   if (!existsSync(switchJournalPath)) return [];

@@ -26,7 +26,7 @@ export function recommendSessionLifecycle({ usage = {}, tasks = [], currentTask 
   };
 }
 
-export function buildHandoffPackage({ currentTask = null, tasks = [], reasons = [] } = {}) {
+function buildHandoffPackage({ currentTask = null, tasks = [], reasons = [] } = {}) {
   const task = currentTask || tasks.at(-1) || {};
   const subject = task.currentSubject
     ? `${task.currentSubject.type}:${task.currentSubject.value || "none"}`
@@ -56,7 +56,6 @@ function truncateUtf8(value, maxBytes) {
   return `${buffer.subarray(0, Math.max(0, maxBytes - 3)).toString("utf8").replace(/�+$/u, "")}…`;
 }
 
-export { actions as sessionLifecycleActions };
 
 export function machineHandoff(task = {}) {
   const packet = {

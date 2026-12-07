@@ -15,7 +15,7 @@ export const HARNESS_CLIENTS = Object.freeze(Object.fromEntries(adapters.map(ada
 const registry = new Map(adapters.map(adapter => [adapter.id, adapter]));
 const operations = ["createSession", "resumeSession", "inspectSession", "openSession", "cancelSession"];
 
-export class HarnessError extends Error {
+class HarnessError extends Error {
   constructor(code, message, statusCode = 409, outcome = "not_started", cause) {
     super(message, { cause }); this.code = code; this.statusCode = statusCode; this.outcome = outcome;
   }
@@ -40,7 +40,7 @@ export function harnessCapabilities(id) {
   };
 }
 
-export function requireHarnessOperation(id, operation) {
+function requireHarnessOperation(id, operation) {
   const adapter = adapterFor(id);
   if (!Object.hasOwn(adapter.operations, operation)) throw new HarnessError("HARNESS_UNSUPPORTED", `${adapter.client.label} 尚未适配 ${operation}`);
   return adapter.operations[operation];

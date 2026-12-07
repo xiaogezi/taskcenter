@@ -6,7 +6,7 @@ import { inspectionWords } from "./inspection-command.mjs";
 import { isTrustedCliEntry } from "./trusted-cli-identity.mjs";
 
 // Reviewed report and explore branches and their local imports; upgrades require re-audit.
-export const jevReportArtifacts = {
+const jevReportArtifacts = {
   "scripts/jev-decision.mjs": "45db7f9118f8b6aa070aa0ea685781562a24b100d6e390dd71206ccd1bc54ae3",
   "mcp/client/jev-decisions.mjs": "20bffe2c3172ddde667222641900e069a36cdf4b67aa8d609e529b35075f347c",
   "mcp/runtime/file-lease.mjs": "6ecf9cde384d6d47cbe5098db0ec3a6e65896ae3d160a9d9cc53ae32179519f0",

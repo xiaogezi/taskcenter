@@ -22,7 +22,7 @@ export function resolveSpawnCommand(command, options = {}) {
   );
 }
 
-export function resolveWindowsExecutable(command, options = {}) {
+function resolveWindowsExecutable(command, options = {}) {
   const env = options.env || process.env;
   const exists = options.exists || existsSync;
   const extensions = windowsExtensions(command, env.PATHEXT);

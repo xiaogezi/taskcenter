@@ -5,9 +5,9 @@ import { findSessionPathAsync } from "./session-cli.mjs";
 
 const cache = new Map();
 const inFlight = new Map();
-export const recoveryOperations = ["diagnose", "checkpoint", "task_close", "handoff"];
+const recoveryOperations = ["diagnose", "checkpoint", "task_close", "handoff"];
 
-export function consumeBudgetRecord(state, record) {
+function consumeBudgetRecord(state, record) {
   const payload = record.payload || {};
   if (record.type === "session_meta") state.sessionId = payload.id || payload.session_id;
   if (record.type === "compacted" || payload.type === "context_compacted") state.compactions++;

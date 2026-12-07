@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isTrustedCliEntry } from "./trusted-cli-identity.mjs";
 
 // Reviewed local environment-only launcher; replacements require re-auditing.
-export const juggEnvironmentSha256 = "0554f93000efb6136673a36b1e5b0594ee32529286edf7d951ffddb0cd82aa1d";
+const juggEnvironmentSha256 = "0554f93000efb6136673a36b1e5b0594ee32529286edf7d951ffddb0cd82aa1d";
 export function isReadOnlyJugg(tokens, { home = homedir(), sha256 = juggEnvironmentSha256 } = {}) {
   const installed = join(home, ".local/bin/jugg-env");
   if (!isTrustedCliEntry(tokens[0], { installed, aliases: [], sha256 })) return false;

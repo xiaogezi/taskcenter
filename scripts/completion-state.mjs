@@ -336,7 +336,7 @@ export function computeCompletionReadiness(task, subject = task.currentSubject |
   };
 }
 
-export function resolveCompletionSubject(task, subject = null) {
+function resolveCompletionSubject(task, subject = null) {
   if (subject && typeof subject === "object") return subject;
   if (typeof subject === "string" && subject.trim()) {
     return subjectFromRevision(task.currentSubject, subject, task.updatedAt || task.createdAt);

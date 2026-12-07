@@ -23,7 +23,7 @@ const waitSources = new Set(["build_wait", "external_wait"]);
 const terminalReviewOutcomes = new Set(["approved", "rejected", "cancelled"]);
 const reviewPhaseOrder = TASK_ENUMS.reviewCyclePhases;
 
-export class PhaseTimingError extends Error {
+class PhaseTimingError extends Error {
   constructor(message, statusCode = 400) {
     super(message);
     this.name = "PhaseTimingError";
@@ -31,7 +31,7 @@ export class PhaseTimingError extends Error {
   }
 }
 
-export function streamIdentity(event) {
+function streamIdentity(event) {
   if (event?.activity_id || event?.activityId) return `activity:${event.activity_id || event.activityId}`;
   if (event?.delegation_id || event?.delegationId) return `delegation:${event.delegation_id || event.delegationId}`;
   if (event?.review_cycle_id || event?.reviewCycleId) return `review_cycle:${event.review_cycle_id || event.reviewCycleId}`;
@@ -103,7 +103,7 @@ export function appendPhaseEvent(events = [], event, options = {}) {
   return existing ? list.slice() : [...list, normalized];
 }
 
-export function validatePhaseEvents(events = [], options = {}) {
+function validatePhaseEvents(events = [], options = {}) {
   let result = [];
   for (const event of events) result = appendPhaseEvent(result, event, options);
   return result;

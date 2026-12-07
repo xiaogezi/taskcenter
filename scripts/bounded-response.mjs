@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 const snapshots = new Map();
-export const DEFAULT_RESPONSE_BYTES = 4096;
+const DEFAULT_RESPONSE_BYTES = 4096;
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value));
 
 // Bounded, expiring snapshots keep cursors stable when the underlying data changes.
