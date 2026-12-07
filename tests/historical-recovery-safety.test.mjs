@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,3 +62,28 @@ test("historical recovery requires an explicit external data copy", (t) => {
   assert.deepEqual(JSON.parse(safe.stdout), { recovered: 0 });
   assert.equal(readFileSync(join(data, "task-ledger.json"), "utf8"), "[]\n");
 });
+
+for (const target of ["task-ledger.json", "session-merges.json", "task-events.jsonl", "task-reconcile.jsonl", "task-ledger.json.tmp"]) {
+  test(`historical recovery rejects a symlinked ${target}`, (t) => {
+    const root = mkdtempSync(join(tmpdir(), "taskcenter-historical-file-link-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const data = join(root, "data");
+    mkdirSync(data);
+    const sentinel = join(root, "sentinel.txt");
+    writeFileSync(sentinel, "sentinel\\n");
+    const ledger = join(data, "task-ledger.json");
+    const merges = join(data, "session-merges.json");
+    writeFileSync(ledger, JSON.stringify([{ id: "task-1", sessionId: "old", status: "removed" }]));
+    writeFileSync(merges, JSON.stringify({ aliases: ["old"], canonicalSessionId: "canonical" }));
+    writeFileSync(join(data, "task-events.jsonl"), "");
+    writeFileSync(join(data, "task-reconcile.jsonl"), "");
+    const targetPath = target === "task-ledger.json.tmp" ? `${ledger}.tmp` : join(data, target);
+    if (target !== "task-ledger.json.tmp") unlinkSync(targetPath);
+    symlinkSync(sentinel, targetPath);
+
+    const result = run({ root });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /符号链接|硬链接|临时文件已存在/);
+    assert.equal(readFileSync(sentinel, "utf8"), "sentinel\\n");
+  });
+}
