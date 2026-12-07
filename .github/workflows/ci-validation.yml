@@ -1,20 +1,26 @@
-name: TaskCenter PR 15 validation
+name: TaskCenter CI
 
 on:
   push:
     branches:
+      - main
       - chore/taskcenter-code-reduction
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: taskcenter-pr15-validation-${{ github.ref }}
+  group: taskcenter-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   validate:
-    name: Validate on ${{ matrix.os }}
+    name: CI on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -69,8 +75,17 @@ jobs:
       - name: Check committed whitespace
         if: matrix.run_knip
         env:
-          BASE_SHA: 7a419acca3b73d47ababded5cb668dc89252528e
-        run: node scripts/check-whitespace.mjs
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          PUSH_BEFORE: ${{ github.event.before || '' }}
+        run: |
+          if [ -n "$PR_BASE_SHA" ]; then
+            BASE_SHA="$PR_BASE_SHA"
+          elif [ "$GITHUB_REF" = "refs/heads/main" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="$PUSH_BEFORE"
+          else
+            BASE_SHA="$(git merge-base origin/main HEAD)"
+          fi
+          BASE_SHA="$BASE_SHA" node scripts/check-whitespace.mjs
 
       - name: Analyze dead code (full graph)
         if: matrix.run_knip
