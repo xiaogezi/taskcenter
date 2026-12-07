@@ -15,7 +15,7 @@ concurrency:
 jobs:
   security_refresh:
     name: Refresh lockfile for patched transitive dependencies
-    if: contains(github.event.head_commit.message, 'security: pin patched transitive dependencies')
+    if: "contains(github.event.head_commit.message, 'security: pin patched transitive dependencies')"
     permissions:
       contents: write
     runs-on: ubuntu-latest
