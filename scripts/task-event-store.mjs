@@ -296,7 +296,10 @@ export class TaskEventStore {
         position += compressed.length; batch = [];
       };
       try {
-        for (const row of this.db.prepare(`SELECT e.seq,e.payload,d.payload AS detail FROM events e LEFT JOIN tool_details d ON d.seq=e.seq WHERE e.${predicate} ORDER BY e.seq`).iterate()) {
+        // Keep StatementSync strongly reachable for the full iterator lifetime.
+        // Chaining prepare().iterate() lets GC finalize the native statement mid-scan on Node 22.
+        const archiveRows = this.db.prepare(`SELECT e.seq,e.payload,d.payload AS detail FROM events e LEFT JOIN tool_details d ON d.seq=e.seq WHERE e.${predicate} ORDER BY e.seq`);
+        for (const row of archiveRows.iterate()) {
           batch.push(JSON.stringify({ seq: row.seq, event: JSON.parse(row.payload), ...(row.detail ? { detail: JSON.parse(row.detail) } : {}) }) + "\n");
           count++;
           if (batch.length >= 256) flush();
@@ -323,7 +326,8 @@ export class TaskEventStore {
         try { fsyncSync(directory); } finally { closeSync(directory); }
       }
       const identity = this.db.prepare("INSERT OR REPLACE INTO cold_tool_ids VALUES(?,?,?,?,?)");
-      for (const row of this.db.prepare(`SELECT seq,event_id,task_id,payload FROM events WHERE ${predicate}`).iterate()) {
+      const identityRows = this.db.prepare(`SELECT seq,event_id,task_id,payload FROM events WHERE ${predicate}`);
+      for (const row of identityRows.iterate()) {
         const event = JSON.parse(row.payload);
         identity.run(row.event_id, row.task_id, row.seq, event.storage_fingerprint || eventFingerprint(event), archive);
       }

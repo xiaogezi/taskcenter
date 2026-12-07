@@ -137,8 +137,17 @@ test("超标预检不会进入 stopOriginal，健康实例继续受保护", asyn
   assert.deepEqual(calls, ["healthy", "budget"]);
 });
 
-test("本次真实构建、固定预算与 Codex 包禁令", () => {
-  const root = resolve(import.meta.dirname, "..");
+const budgetRoot = resolve(import.meta.dirname, "..");
+const budgetConfig = JSON.parse(readFileSync(join(budgetRoot, "config/artifact-size-budget.json"), "utf8"));
+const budgetEnvironment = `${process.platform}-${process.arch}/Node${process.version.slice(1)}`;
+const budgetEnvironmentIsUncalibrated = budgetConfig.uncalibrated_environments?.includes(budgetEnvironment) === true;
+
+test("本次真实构建、固定预算与 Codex 包禁令", {
+  skip: budgetEnvironmentIsUncalibrated
+    ? `artifact-size baseline is intentionally uncalibrated for ${budgetEnvironment}`
+    : false,
+}, () => {
+  const root = budgetRoot;
   const path = join(root, "config/artifact-size-budget.json"), before = readFileSync(path, "utf8");
   const report = checkArtifacts({ root });
   assert.equal(report.failed, false, JSON.stringify(report.rows));
