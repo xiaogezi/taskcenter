@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vinextInvocation } from "./vinext-cli.mjs";
@@ -27,8 +28,28 @@ const specs = [
 ];
 const children = new Map();
 const restartTimers = new Set();
+const writeWarnings = new Map();
 
 let shuttingDown = false;
+let shutdownPromise;
+let heartbeatTimer;
+
+function writeRuntimeJson(path, data) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    mkdirSync(runtimeDir, { recursive: true });
+    writeFileSync(temporary, `${JSON.stringify(data)}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(temporary, path);
+    writeWarnings.delete(path);
+  } catch (error) {
+    try { rmSync(temporary, { force: true }); } catch { /* the next write can retry */ }
+    const now = Date.now();
+    if (!writeWarnings.has(path) || now - writeWarnings.get(path) >= 30_000) {
+      writeWarnings.set(path, now);
+      console.error(`[taskcenter] Runtime state degraded: cannot update ${path} (${error.code || error.message}); will retry.`);
+    }
+  }
+}
 
 function start(spec) {
   if (shuttingDown) return;
@@ -57,26 +78,28 @@ function start(spec) {
   });
 }
 
+process.on("SIGINT", () => { void shutdown(); });
+process.on("SIGTERM", () => { void shutdown(); });
+
 for (const spec of specs) start(spec);
 
-let heartbeatTimer;
 if (launchToken) {
-  mkdirSync(runtimeDir, { recursive: true });
   const updateHeartbeat = () => {
-    writeFileSync(heartbeatPath, `${JSON.stringify({
+    writeRuntimeJson(heartbeatPath, {
       pid: process.pid,
       token: launchToken,
       updatedAt: new Date().toISOString(),
-    })}\n`, { mode: 0o600 });
+    });
+    // Retry the process snapshot even when no child has restarted.
+    if (writeWarnings.has(childrenPath)) persistChildren();
     const request = readJson(stopPath);
-    if (request?.token === launchToken) shutdown();
+    if (request?.token === launchToken) void shutdown();
   };
-  updateHeartbeat();
   heartbeatTimer = setInterval(updateHeartbeat, 1_000);
   heartbeatTimer.unref();
+  updateHeartbeat();
 }
 
-let shutdownPromise;
 function shutdown() {
   if (shutdownPromise) return shutdownPromise;
   if (shuttingDown) return;
@@ -108,27 +131,24 @@ async function finishShutdown(runningChildren) {
   if (launchToken) {
     const heartbeat = readJson(heartbeatPath);
     if (heartbeat?.pid === process.pid && heartbeat?.token === launchToken) {
-      rmSync(heartbeatPath, { force: true });
-      rmSync(stopPath, { force: true });
-      rmSync(childrenPath, { force: true });
+      for (const path of [heartbeatPath, stopPath, childrenPath]) {
+        try { rmSync(path, { force: true }); }
+        catch (error) { console.error(`[taskcenter] Cannot clear ${path} (${error.code || error.message}).`); }
+      }
     }
   }
   await runtimeLogger.close();
   process.exit(0);
 }
 
-process.on("SIGINT", () => { void shutdown(); });
-process.on("SIGTERM", () => { void shutdown(); });
-
 function persistChildren() {
   if (!launchToken) return;
-  mkdirSync(runtimeDir, { recursive: true });
-  writeFileSync(childrenPath, `${JSON.stringify({
+  writeRuntimeJson(childrenPath, {
     parentPid: process.pid,
     token: launchToken,
     children: [...children.entries()].map(([name, child]) => ({ name, pid: child.pid })),
     updatedAt: new Date().toISOString(),
-  })}\n`, { mode: 0o600 });
+  });
 }
 
 function waitForChildren(runningChildren, timeoutMs) {
