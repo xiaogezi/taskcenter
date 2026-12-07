@@ -21,13 +21,13 @@ import { pruneReleases } from "./release-retention.mjs";
 import { installReleaseDependencies, runDependencyInstall, verifyReleaseBudget } from "./release-dependencies.mjs";
 import { verifyProduction } from "./verify-production.mjs";
 import { buildReleaseEnvironment, resolveManagedProcessState, resolveStartupRelease, resolveStopTarget } from "./release-runtime.mjs";
+import { readServicePaths } from "./service-paths.mjs";
 import { resolveSpawnCommand } from "./platform-command.mjs";
 import { isProcessTreeAlive, terminateProcessTree } from "./process-tree.mjs";
 import { assertExpectedServiceIdentity, clearExitedOwnedCandidate, restoreOwnedCandidate, cutoverWithRollback, deploymentFailureDetails, verifyBeforeServiceCutover, verifyOriginalServiceWithRetries } from "./service-deployment-policy.mjs";
 
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const runtimeDir = resolve(process.env.TASKCENTER_RUNTIME_DIR || resolve(projectRoot, ".local/runtime"));
-const logDir = resolve(process.env.TASKCENTER_LOG_DIR || resolve(projectRoot, ".local/logs"));
+const { runtimeDir, logDir, contextRoot } = readServicePaths(projectRoot);
 const statePath = resolve(runtimeDir, "web-state.json");
 const heartbeatPath = resolve(runtimeDir, "web-heartbeat.json");
 const stopPath = resolve(runtimeDir, "web-stop.json");
@@ -71,6 +71,7 @@ async function startService(options = {}) {
   if (options.requireVacant) await requireVacantRuntime();
   if (await healthCheck()) {
     if (options.requireVacant) throw new Error("启动已阻止：出现非本次启动的健康实例，不接管或覆盖。");
+    requireHealthyOwner();
     await openDashboard();
     console.log("TaskCenter 已在运行：http://localhost:3000");
     return;
@@ -113,6 +114,8 @@ async function startService(options = {}) {
       ...process.env,
       TASKCENTER_SOURCE_ROOT: release.sourceRoot,
       TASKCENTER_EVENT_STORAGE: "legacy",
+      TASKCENTER_RUNTIME_DIR: runtimeDir,
+      TASKCENTER_LOG_DIR: logDir,
     } : buildReleaseEnvironment({
       sourceRoot: release.sourceRoot,
       revision: release.revision,
@@ -120,6 +123,7 @@ async function startService(options = {}) {
       webMode: release.webMode || "start",
       runtimeRoot: runtimeDir,
       logRoot: logDir,
+      contextRoot,
       dataRoot: resolve(projectRoot, "data"),
       webPort: dashboardPort,
       controlPort,
@@ -622,12 +626,18 @@ async function gitOutput(args) {
 
 async function statusService() {
   if (await healthCheck()) {
+    requireHealthyOwner();
     console.log("运行中：http://localhost:3000");
     return;
   }
   const error = new Error("未运行");
   error.exitCode = 1;
   throw error;
+}
+
+function requireHealthyOwner() {
+  if (readManagedProcess()) return;
+  throw new Error(`端口能响应，但无法证明实例属于当前运行目录 ${runtimeDir}。请用原配置核对实例；未接管、未停止进程。`);
 }
 
 function readManagedProcess() {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -54,6 +55,7 @@ test("launcher spawns Node in the release root and binds the controller MCP cred
       cwd: release.sourceRoot,
       env: {
         ...environment,
+        TASKCENTER_RUNTIME_DIR: join(fixture.root, ".local/runtime"),
         TASKCENTER_MCP_TOKEN_PATH: join(fixture.root, ".local/runtime/mcp-token"),
       },
       stdio: "inherit",
@@ -81,6 +83,38 @@ test("launcher preserves an explicitly configured MCP credential path", (t) => {
   child.emit("exit", 0, null);
 
   assert.equal(calls[0].options.env.TASKCENTER_MCP_TOKEN_PATH, configuredPath);
+});
+
+test("MCP launcher uses only the selected runtime for the release and default token", (t) => {
+  const fixture = createFixture(t);
+  fixture.activate(fixture.addRelease(revisionA));
+  const release = fixture.addRelease(revisionB);
+  const runtime = join(fixture.root, "external runtime");
+  const projectRoot = fixture.root;
+  const environment = { TASKCENTER_RUNTIME_DIR: runtime };
+  const launch = (configuredEnvironment = environment) => spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { launchActiveMcp } from ${JSON.stringify(new URL("../scripts/taskcenter-mcp-launcher.mjs", import.meta.url).href)};
+    launchActiveMcp({ projectRoot: ${JSON.stringify(projectRoot)}, environment: ${JSON.stringify(configuredEnvironment)} });
+  `], { encoding: "utf8", timeout: 5000 });
+  const missing = launch();
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /active release 不可读取/u);
+  mkdirSync(runtime);
+  fixture.activate(release, join(runtime, "active-release.json"));
+  writeFileSync(join(release.sourceRoot, "scripts/taskcenter-mcp.mjs"), `
+    console.log(JSON.stringify({ tokenPath: process.env.TASKCENTER_MCP_TOKEN_PATH, cwd: process.cwd() }));
+  `);
+  const launched = launch();
+  assert.equal(launched.status, 0, launched.stderr);
+  assert.deepEqual(JSON.parse(launched.stdout), { tokenPath: join(runtime, "mcp-token"), cwd: release.sourceRoot });
+
+  writeFileSync(join(projectRoot, ".local", "service-paths.json"), JSON.stringify({ runtimeDir: runtime }));
+  const withoutInheritedEnv = launch({});
+  assert.equal(withoutInheritedEnv.status, 0, withoutInheritedEnv.stderr);
+  assert.equal(withoutInheritedEnv.stdout, launched.stdout);
+  const mismatch = launch({ TASKCENTER_RUNTIME_DIR: join(projectRoot, ".local/runtime") });
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stderr, /TASKCENTER_RUNTIME_DIR 与 service-paths.json 冲突/u);
 });
 
 test("launcher rejects missing, corrupt, and inconsistent active metadata", (t) => {

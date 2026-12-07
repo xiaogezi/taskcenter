@@ -19,6 +19,7 @@ test("正式 release 从不可变源码运行但继续绑定正式数据目录",
   }, { controllerRoot: "/taskcenter", baseEnvironment: {} });
   assert.equal(environment.TASKCENTER_SOURCE_ROOT, "/release/abc");
   assert.equal(environment.TASKCENTER_AI_CONFIG_PATH, "/taskcenter/config/ai-governance.json");
+  assert.equal(environment.TASKCENTER_CONTEXT_ROOT, "/ProjectContextAgent");
   assert.equal(environment.TASKCENTER_WEB_MODE, "start");
   assert.equal(environment.TASKCENTER_TASK_LEDGER_PATH, "/taskcenter/data/task-ledger.json");
   assert.equal(environment.TASKCENTER_TASK_REUSE_DECISIONS_PATH, "/taskcenter/data/task-reuse-decisions.jsonl");
@@ -34,6 +35,15 @@ test("正式 release 从不可变源码运行但继续绑定正式数据目录",
   assert.equal(environment.TASKCENTER_JEV_RUNTIME_DIR, "/taskcenter/.local/jev-pilot");
 });
 
+test("正式 release 不覆盖显式 PCA 安装位置", () => {
+  const environment = buildReleaseEnvironment({
+    sourceRoot: "/release/abc", runtimeRoot: "/state/runtime", logRoot: "/state/logs",
+    dataRoot: "/taskcenter/data", webPort: 3000, controlPort: 3001,
+  }, { controllerRoot: "/taskcenter", baseEnvironment: { TASKCENTER_CONTEXT_ROOT: "/tools/pca checkout" } });
+  assert.equal(environment.TASKCENTER_CONTEXT_ROOT, "/tools/pca checkout");
+  assert.equal(environment.TASKCENTER_TASK_LEDGER_PATH, "/taskcenter/data/task-ledger.json");
+});
+
 test("候选 release 隔离 Codex、账本、runtime、端口并强制 dry-run", () => {
   const environment = buildReleaseEnvironment({
     sourceRoot: "/release/def",
@@ -46,7 +56,7 @@ test("候选 release 隔离 Codex、账本、runtime、端口并强制 dry-run",
     webMode: "start",
     webPort: 4100,
     controlPort: 4101,
-  }, { controllerRoot: "/taskcenter", baseEnvironment: { TASKCENTER_GATE_DENIALS_PATH: "/production/gate-denials.jsonl", TASKCENTER_AI_ACTIVITY_PATH: "/production/ai.jsonl", TASKCENTER_JEV_RUNTIME_DIR: "/production/jev", TASKCENTER_ACCEPTANCE_POLICY_PATH: "/production/policy.json" } });
+  }, { controllerRoot: "/taskcenter", baseEnvironment: { TASKCENTER_CONTEXT_ROOT: "/production/pca", TASKCENTER_GATE_DENIALS_PATH: "/production/gate-denials.jsonl", TASKCENTER_AI_ACTIVITY_PATH: "/production/ai.jsonl", TASKCENTER_JEV_RUNTIME_DIR: "/production/jev", TASKCENTER_ACCEPTANCE_POLICY_PATH: "/production/policy.json" } });
   assert.equal(environment.TASKCENTER_ACCEPTANCE_POLICY_PATH, "/candidate/runtime/acceptance-policy.json");
   assert.equal(environment.CODEX_HOME, "/candidate/codex");
   assert.equal(environment.TASKCENTER_SESSIONS_ROOT, "/candidate/codex/sessions");
@@ -58,6 +68,7 @@ test("候选 release 隔离 Codex、账本、runtime、端口并强制 dry-run",
   assert.equal(environment.TASKCENTER_DISABLE_LIVE_SESSION_RECONCILIATION, "1");
   assert.equal(environment.TASKCENTER_AI_ACTIVITY_PATH, "/candidate/data/ai-activity.jsonl");
   assert.equal(environment.TASKCENTER_JEV_RUNTIME_DIR, "/candidate/runtime/jev-pilot");
+  assert.equal(environment.TASKCENTER_CONTEXT_ROOT, "/ProjectContextAgent");
 });
 
 test("缺少 active release 时正式启动进入 bootstrap 而不是开发模式", () => {
