@@ -414,7 +414,8 @@ async function prepareRelease(revision) {
     console.log(`release dependencies: ${installMode}, ${Date.now() - installStartedAt} ms`);
     await runNpmAt(["run", "build"], sourceRoot, "release build");
     await runNpmAt(["run", "size:check"], sourceRoot, "release development dependency budget");
-    await runNpmAt(["prune", "--omit=dev", "--omit=optional", "--offline", "--no-audit", "--no-fund"], sourceRoot, "release production prune");
+    // Prune the installation without rewriting the lockfile fingerprinted by the build.
+    await runNpmAt(["prune", "--omit=dev", "--omit=optional", "--offline", "--no-audit", "--no-fund", "--no-save"], sourceRoot, "release production prune");
     verifyReleaseBudget({ sourceRoot, revision, budgetPath: resolve(projectRoot, "config/artifact-size-budget.json"), activeSourceRoot: active?.sourceRoot });
     await verifyProduction(sourceRoot);
     const builtAt = new Date().toISOString();
