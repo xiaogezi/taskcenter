@@ -3,10 +3,10 @@ import { dirname } from "node:path";
 
 // Hook subprocesses share the Context audit: serialize rotation with append so
 // another writer cannot append to an inode that is about to be discarded.
-export function appendRotatingAudit(path, value, maxBytes) {
+export function appendRotatingAudit(path, value, maxBytes, { lockTimeoutMs = 5_000 } = {}) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const lock = `${path}.lock`;
-  const deadline = Date.now() + 5000;
+  const deadline = Date.now() + lockTimeoutMs;
   for (;;) {
     try { mkdirSync(lock, { mode: 0o700 }); break; }
     catch (error) {

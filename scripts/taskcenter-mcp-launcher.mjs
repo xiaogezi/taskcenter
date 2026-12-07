@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readServicePaths } from "./service-paths.mjs";
 
 const defaultProjectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const maxMetadataBytes = 64 * 1024;
@@ -12,7 +13,9 @@ const forwardedSignals = ["SIGINT", "SIGTERM"];
 export function resolveActiveMcp(options = {}) {
   const projectRoot = resolve(options.projectRoot || defaultProjectRoot);
   const releasesRoot = resolve(options.releasesRoot || resolve(projectRoot, ".local/releases"));
-  const activeReleasePath = resolve(options.activeReleasePath || resolve(projectRoot, ".local/runtime/active-release.json"));
+  const inheritedEnvironment = options.environment || process.env;
+  const { runtimeDir: runtimeRoot } = readServicePaths(projectRoot, inheritedEnvironment);
+  const activeReleasePath = resolve(options.activeReleasePath || resolve(runtimeRoot, "active-release.json"));
   const activeRelease = readJsonFile(activeReleasePath, "active release");
 
   if (!activeRelease || typeof activeRelease !== "object" || Array.isArray(activeRelease)) {
@@ -48,20 +51,20 @@ export function resolveActiveMcp(options = {}) {
   const entryStat = requireRegularFile(entryPath, "MCP entry");
   if (entryStat.size === 0) throw new Error("MCP entry 不能为空文件");
   requireUnchangedRealPath(entryPath, "MCP entry");
-  return { entryPath, sourceRoot: resolvedSourceRoot, revision, releaseId };
+  return { entryPath, sourceRoot: resolvedSourceRoot, revision, releaseId, runtimeRoot };
 }
 
 export function launchActiveMcp(options = {}) {
   const release = resolveActiveMcp(options);
   const spawnProcess = options.spawnProcess || spawn;
-  const projectRoot = resolve(options.projectRoot || defaultProjectRoot);
   const inheritedEnvironment = options.environment || process.env;
   const environment = {
     ...inheritedEnvironment,
+    TASKCENTER_RUNTIME_DIR: release.runtimeRoot,
     TASKCENTER_MCP_TOKEN_PATH: resolve(
       options.mcpTokenPath
       || inheritedEnvironment.TASKCENTER_MCP_TOKEN_PATH
-      || resolve(projectRoot, ".local/runtime/mcp-token"),
+      || resolve(release.runtimeRoot, "mcp-token"),
     ),
   };
   const child = spawnProcess(process.execPath, [release.entryPath], {

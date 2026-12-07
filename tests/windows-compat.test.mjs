@@ -93,6 +93,15 @@ test("cross-platform controller starts, observes, and gracefully stops an isolat
     assert.equal(status.code, 0, status.stderr);
     assert.match(status.stdout, /运行中/);
 
+    for (const command of ["status", "start"]) {
+      const wrongRuntime = await runNode(["scripts/taskcenter-control.mjs", command], {
+        ...env,
+        TASKCENTER_RUNTIME_DIR: join(root, "other-runtime"),
+      });
+      assert.equal(wrongRuntime.code, 1);
+      assert.match(wrongRuntime.stderr, /无法证明实例属于当前运行目录/);
+    }
+
     const protectedStop = await runNode(["scripts/taskcenter-control.mjs", "stop"], env);
     assert.equal(protectedStop.code, 1);
     assert.match(protectedStop.stderr, /运行中服务保护门禁/);

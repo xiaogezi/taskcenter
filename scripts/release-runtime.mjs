@@ -5,8 +5,10 @@ export function buildReleaseEnvironment(config, options = {}) {
   const sourceRoot = resolve(config.sourceRoot);
   const runtimeRoot = resolve(config.runtimeRoot);
   const dataRoot = resolve(config.dataRoot);
+  const inherited = options.baseEnvironment || process.env;
+  const defaultContextRoot = resolve(controllerRoot, "..", "ProjectContextAgent");
   const environment = {
-    ...(options.baseEnvironment || process.env),
+    ...inherited,
     TASKCENTER_SOURCE_ROOT: sourceRoot,
     TASKCENTER_RELEASE_REVISION: config.revision || "",
     TASKCENTER_RELEASE_ID: config.releaseId || "",
@@ -50,7 +52,9 @@ export function buildReleaseEnvironment(config, options = {}) {
     TASKCENTER_GOVERNANCE_METRICS_PATH: join(runtimeRoot, "governance-metrics.json"),
     TASKCENTER_GOVERNANCE_HEALTH_PATH: join(runtimeRoot, "governance-worker-health.json"),
     TASKCENTER_TASK_EVENT_INDEX_PATH: join(runtimeRoot, "task-event-index.json"),
-    TASKCENTER_CONTEXT_ROOT: resolve(controllerRoot, "..", "ProjectContextAgent"),
+    TASKCENTER_CONTEXT_ROOT: config.candidateCodex
+      ? defaultContextRoot
+      : resolve(controllerRoot, config.contextRoot || inherited.TASKCENTER_CONTEXT_ROOT || defaultContextRoot),
     TASKCENTER_AI_CONFIG_PATH: process.env.TASKCENTER_AI_CONFIG_PATH
       || join(controllerRoot, "config", "ai-governance.json"),
   };

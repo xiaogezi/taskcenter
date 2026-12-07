@@ -93,6 +93,24 @@ npm run service:prune -- --dry-run
 
 首次安装尚无 `active-release.json` 时，`service:start` 会先校验干净提交、执行 lint 和完整测试，再构建并启动不可变 release；不会回退到主工作区的 `vinext dev`。`TASKCENTER_ALLOW_LEGACY_DEV_START=1` 仅供隔离测试夹具使用，不得用于正式实例。
 
+### 自定义运行目录与 PCA 安装位置
+
+可以在控制器安装目录的本机文件 `.local/service-paths.json` 配一次，后台启停、桌面快捷入口和 MCP 启动器共用，不依赖桌面应用继承终端环境。示例路径须替换成实际绝对路径，不使用 `~` 或变量：
+
+```json
+{
+  "runtimeDir": "/Users/yourname/.local/state/taskcenter/runtime",
+  "logDir": "/Users/yourname/.local/state/taskcenter/logs",
+  "contextRoot": "/Users/yourname/Projects/ProjectContextAgent"
+}
+```
+
+不配置时保留原默认目录；也兼容原有 `TASKCENTER_RUNTIME_DIR`、`TASKCENTER_LOG_DIR`、`TASKCENTER_CONTEXT_ROOT`，但与文件冲突时拒绝启动。MCP 从已选运行目录读取发布指针和默认凭证，不回退旧目录；显式设过 `TASKCENTER_MCP_TOKEN_PATH` 也要核对。此设置不移动正式数据、发布产物或 Hook 脚本；脚本本身仍要放在宿主可读取的安装位置。
+
+不要对在线实例直接换目录。先用旧环境核对当前 release SHA，安排受控停机，再把已核对的 `active-release.json` 发布指针带到新目录；不复制旧 PID、进程快照、停止标记、锁、token。重新启动后台和 MCP 后，核对新目录的心跳和当前 release SHA，并完成一次 MCP 只读查询。两个端口响应、但当前运行目录无法确认归属时，`service:start` / `service:status` 会报错，不接管旧进程。回退时先保全新产生的记录，再用原环境和原发布指针恢复。
+
+如果 PCA 程序单独安装在别处，给正式后台环境设置 `TASKCENTER_CONTEXT_ROOT` 的绝对路径；未设置仍使用 TaskCenter 控制器旁的 `ProjectContextAgent`。不要只改一端的 PCA 数据库路径；检查 PCA 各入口使用同一数据库和协议根。
+
 每次发布会把阶段、revision、前一 revision、耗时、候选端口和最终结果追加到 `.local/release-events.jsonl`。`npm run service:history` 输出发布次数、成功率、回滚率、P50/P95 耗时和最近一次结果，用于复盘发布失败、优化测试与缩短反馈周期；事件不包含 Session 正文或凭据。
 
 Windows 原生环境要求 Node.js 与 Git 在 `PATH` 中。使用 WSL2 时建议把仓库放在 Linux 文件系统（例如 `~/code/taskcenter`），不要放在 `/mnt/c`；这能避免跨文件系统的权限、符号链接和监听性能问题。Windows 当前不提供 GUI 桌面壳。
