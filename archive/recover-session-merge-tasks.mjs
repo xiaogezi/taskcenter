@@ -99,7 +99,6 @@ if (!recovered.length) {
   process.exit(0);
 }
 
-const temporaryPath = `${ledgerPath}.tmp`;
 writeFileSync(temporaryPath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600, flag: "wx" });
 renameSync(temporaryPath, ledgerPath);
 appendRegularFile(reconcilePath, `${JSON.stringify({
