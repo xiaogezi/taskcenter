@@ -1,13 +1,29 @@
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
-// Historical one-off repair. It is archived and disabled unless explicitly opted in.
+// Historical one-off repair. Require an explicit, external data copy; never default to repo data.
 if (process.env.TASKCENTER_ALLOW_HISTORICAL_RECOVERY !== "1" || process.argv[2] !== "--confirm-historical-recovery") {
-  throw new Error("历史恢复脚本默认禁用；仅在隔离副本中显式设置 TASKCENTER_ALLOW_HISTORICAL_RECOVERY=1 并传入 --confirm-historical-recovery 后运行。");
+  throw new Error("历史恢复脚本默认禁用；必须显式授权并传入 --confirm-historical-recovery。");
 }
 
-const root = resolve(import.meta.dirname, "..");
+const repositoryRoot = realpathSync(resolve(import.meta.dirname, ".."));
+const recoveryRootInput = process.env.TASKCENTER_HISTORICAL_RECOVERY_ROOT?.trim();
+if (!recoveryRootInput || !existsSync(recoveryRootInput)) {
+  throw new Error("必须设置 TASKCENTER_HISTORICAL_RECOVERY_ROOT，指向独立的历史数据副本目录。");
+}
+const root = realpathSync(resolve(recoveryRootInput));
+if (root === repositoryRoot || root.startsWith(`${repositoryRoot}${sep}`)) {
+  throw new Error("历史恢复目标不能位于当前 TaskCenter 仓库内。");
+}
 const dataDir = join(root, "data");
+if (!existsSync(dataDir)) throw new Error("历史恢复目标缺少 data 目录。");
+const realDataDir = realpathSync(dataDir);
+if (realDataDir === repositoryRoot || realDataDir.startsWith(`${repositoryRoot}${sep}`)) {
+  throw new Error("历史恢复 data 目录不能指向当前 TaskCenter 仓库。");
+}
+if (!existsSync(join(dataDir, "task-ledger.json")) || !existsSync(join(dataDir, "session-merges.json"))) {
+  throw new Error("历史恢复目标必须包含 task-ledger.json 和 session-merges.json。");
+}
 const ledgerPath = join(dataDir, "task-ledger.json");
 const eventsPath = join(dataDir, "task-events.jsonl");
 const reconcilePath = join(dataDir, "task-reconcile.jsonl");

@@ -20,7 +20,7 @@ The commands use Knip `6.52.0` through a version-pinned `npx` invocation. Knip i
 
 `knip.json` explicitly records application file routes, package/CLI entry points, child processes started by the service supervisor, generated integration commands, and test suites. Do not replace these with `scripts/**/*.mjs` as entry points: treating every script as an entry hides genuinely unreachable files.
 
-When adding an entry point, update `knip.json` in the same change. Common non-static entry points include commands emitted by `print-integrations.mjs`, scripts started by `dev-live.mjs`, and runtime entry files selected by `vinext-cli.mjs`.
+When adding an entry point, update `knip.json` in the same change. The configuration includes package scripts, service child processes, generated integration commands, and documented operator CLIs for event migration/retention, recovery preview, backlog, gate-denial reports, scheduled probes, and Kimi adapters. Common non-static entry points include commands emitted by `print-integrations.mjs`, scripts started by `dev-live.mjs`, and runtime entry files selected by `vinext-cli.mjs`.
 
 ## How to act on findings
 
@@ -39,5 +39,5 @@ The initial configuration intentionally does not enable `includeEntryExports`: C
 
 - Task contract and phase enums now have one immutable source shared by persistence normalization, MCP Zod validation, and phase timing.
 - Repeated temporary path construction in the ledger and Hook test fixtures now uses the existing runtime-isolation helper.
-- The one-off Session-merge repair utility is retained under `archive/`, excluded from runtime scripts, and guarded by an explicit opt-in so it cannot accidentally mutate the live data directory.
+- The one-off Session-merge repair utility is retained under `archive/`, excluded from runtime scripts, and requires an explicit opt-in plus `TASKCENTER_HISTORICAL_RECOVERY_ROOT` pointing outside the current repository. The target must contain an isolated `data/` copy; repository data and symlinks back into the repository are rejected.
 - Changelog: not required. This is developer maintenance and an internal refactor; it does not change public APIs, persisted formats, security boundaries, or release behavior.

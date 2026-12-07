@@ -4,7 +4,7 @@
     "app/**/page.tsx!",
     "app/**/route.ts!",
     "app/layout.tsx!",
-    "scripts/{dev-live,taskcenter-control,taskcenter-detached-launch,taskcenter-hook,taskcenter-mcp,taskcenter-mcp-launcher,control-server,watch-codex,metrics-worker,task-event-retention,vinext-cli,prod-server,sync-codex,sync-test,run-tests,print-integrations,mcp-schema-budget,artifact-size-budget,verify-production,check-whitespace,kimi-context-hook,kimi-run}.mjs!",
+    "scripts/{dev-live,taskcenter-control,taskcenter-detached-launch,taskcenter-hook,taskcenter-mcp,taskcenter-mcp-launcher,control-server,watch-codex,metrics-worker,task-event-retention,task-event-migration,task-recovery-preview,task-backlog,gate-denial-report,scheduled-report-probe,vinext-cli,prod-server,sync-codex,sync-test,run-tests,print-integrations,mcp-schema-budget,artifact-size-budget,verify-production,check-whitespace,kimi-context-hook,kimi-run}.mjs!",
     "tests/**/*.test.mjs"
   ],
   "project": [
