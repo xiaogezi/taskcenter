@@ -1,21 +1,10 @@
 /** Append-only phase-event validation and auditable task timing aggregation. */
 
-export const PHASES = [
-  "planning",
-  "implementing",
-  "verifying",
-  "reviewing",
-  "reworking",
-  "waiting_external",
-];
-export const PHASE_TRANSITIONS = ["started", "paused", "resumed", "finished"];
-export const ACTIVITY_SOURCES = [
-  "agent",
-  "review_cycle",
-  "build_wait",
-  "external_wait",
-  "other",
-];
+import { TASK_ENUMS } from "./task-contract-enums.mjs";
+
+export const PHASES = TASK_ENUMS.taskPhases;
+export const PHASE_TRANSITIONS = TASK_ENUMS.phaseTransitions;
+export const ACTIVITY_SOURCES = TASK_ENUMS.activitySources;
 
 const requiredFields = [
   "task_id",
@@ -32,9 +21,9 @@ const optionalFields = ["activity_id", "delegation_id", "review_cycle_id"];
 const reviewPhases = new Set(["reviewing", "reworking", "verifying"]);
 const waitSources = new Set(["build_wait", "external_wait"]);
 const terminalReviewOutcomes = new Set(["approved", "rejected", "cancelled"]);
-const reviewPhaseOrder = ["pending_review", "reviewing", "fixing", "verifying", "completed"];
+const reviewPhaseOrder = TASK_ENUMS.reviewCyclePhases;
 
-export class PhaseTimingError extends Error {
+class PhaseTimingError extends Error {
   constructor(message, statusCode = 400) {
     super(message);
     this.name = "PhaseTimingError";
@@ -42,7 +31,7 @@ export class PhaseTimingError extends Error {
   }
 }
 
-export function streamIdentity(event) {
+function streamIdentity(event) {
   if (event?.activity_id || event?.activityId) return `activity:${event.activity_id || event.activityId}`;
   if (event?.delegation_id || event?.delegationId) return `delegation:${event.delegation_id || event.delegationId}`;
   if (event?.review_cycle_id || event?.reviewCycleId) return `review_cycle:${event.review_cycle_id || event.reviewCycleId}`;
@@ -114,7 +103,7 @@ export function appendPhaseEvent(events = [], event, options = {}) {
   return existing ? list.slice() : [...list, normalized];
 }
 
-export function validatePhaseEvents(events = [], options = {}) {
+function validatePhaseEvents(events = [], options = {}) {
   let result = [];
   for (const event of events) result = appendPhaseEvent(result, event, options);
   return result;

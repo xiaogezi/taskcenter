@@ -62,7 +62,9 @@
     "size:report": "node scripts/artifact-size-budget.mjs",
     "verify:production": "node scripts/verify-production.mjs",
     "verify:production:isolated": "node scripts/verify-production.mjs --install",
-    "typecheck": "tsc --noEmit --incremental false"
+    "typecheck": "tsc --noEmit --incremental false",
+    "analyze:dead-code": "npx --yes knip@6.52.0",
+    "analyze:dead-code:production": "npx --yes knip@6.52.0 --production --no-exit-code"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -94,5 +96,9 @@
     "typescript-eslint": "8.59.3",
     "vite": "^8.3.5"
   },
-  "type": "module"
+  "type": "module",
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "terser": "5.51.4"
+  }
 }

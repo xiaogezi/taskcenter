@@ -1,28 +1,29 @@
 import { buildTaskPhaseTiming, PHASES } from "./task-phase-timing.mjs";
+import { TASK_ENUMS } from "./task-contract-enums.mjs";
 import { createHash } from "node:crypto";
 
-const workflowProfiles = new Set(["fast", "standard", "strict"]);
-const reviewPolicies = new Set(["not_required", "recommended", "required"]);
-const executionEnvironments = new Set(["local", "worktree", "ci", "remote", "other"]);
-const verificationKinds = new Set(["test", "build", "lint", "static_check", "device", "manual", "security", "performance", "other"]);
-const requirementStatuses = new Set(["pending", "passed", "failed", "not_applicable"]);
-const claimStatuses = new Set(["passed", "failed", "skipped"]);
-const reviewVerdicts = new Set(["approved", "changes_requested", "rejected"]);
-const reviewContractVersions = new Set(["legacy", "v2", "v3"]);
-const specVerdicts = new Set(["compliant", "issues_found", "not_evaluated"]);
-const qualityVerdicts = new Set(["approved", "needs_fixes", "not_evaluated"]);
-const reviewScopes = new Set(["full", "incremental"]);
-const reviewCyclePhases = new Set(["pending_review", "reviewing", "fixing", "verifying", "completed"]);
-const reviewCyclePhaseOrder = ["pending_review", "reviewing", "fixing", "verifying", "completed"];
-const reviewCycleOutcomes = new Set(["pending", "changes_requested", "approved", "rejected", "cancelled"]);
-const findingSeverities = new Set(["p0", "p1", "p2", "p3", "unknown"]);
-const findingValidities = new Set(["valid", "duplicate", "false_positive", "unknown"]);
-const findingStatuses = new Set(["resolved", "unresolved"]);
-const diagnosticOutcomes = new Set(["resolved", "unresolved"]);
-const freshVerificationStatuses = new Set(["passed", "failed", "not_run"]);
-const subjectTypes = new Set(["git_commit", "git_worktree_snapshot", "pull_request_head", "artifact", "document_version", "external", "none"]);
-const actorTypes = new Set(["human", "agent", "ci", "review_platform", "task_platform", "other"]);
-const acceptanceSources = new Set(["human", "pull_request", "ci", "task_platform", "context_agent", "manual", "other"]);
+const workflowProfiles = new Set(TASK_ENUMS.workflowProfiles);
+const reviewPolicies = new Set(TASK_ENUMS.reviewPolicies);
+const executionEnvironments = new Set(TASK_ENUMS.executionEnvironments);
+const verificationKinds = new Set(TASK_ENUMS.verificationKinds);
+const requirementStatuses = new Set(TASK_ENUMS.requirementStatuses);
+const claimStatuses = new Set(TASK_ENUMS.claimStatuses);
+const reviewVerdicts = new Set(TASK_ENUMS.reviewVerdicts);
+const reviewContractVersions = new Set(TASK_ENUMS.reviewContractVersions);
+const specVerdicts = new Set(TASK_ENUMS.specVerdicts);
+const qualityVerdicts = new Set(TASK_ENUMS.qualityVerdicts);
+const reviewScopes = new Set(TASK_ENUMS.reviewScopes);
+const reviewCyclePhases = new Set(TASK_ENUMS.reviewCyclePhases);
+const reviewCyclePhaseOrder = TASK_ENUMS.reviewCyclePhases;
+const reviewCycleOutcomes = new Set(TASK_ENUMS.reviewCycleOutcomes);
+const findingSeverities = new Set(TASK_ENUMS.findingSeverities);
+const findingValidities = new Set(TASK_ENUMS.findingValidities);
+const findingStatuses = new Set(TASK_ENUMS.findingStatuses);
+const diagnosticOutcomes = findingStatuses;
+const freshVerificationStatuses = new Set(TASK_ENUMS.freshVerificationStatuses);
+const subjectTypes = new Set(TASK_ENUMS.subjectTypes);
+const actorTypes = new Set(TASK_ENUMS.actorTypes);
+const acceptanceSources = new Set(TASK_ENUMS.acceptanceSources);
 
 export function normalizeTaskContract(input, current = null) {
   const requested = input.contract_version === "v2" || ["scope", "non_goals", "workflow_profile", "review_policy", "execution_environment", "verification_plan", "workspace_policy"].some((field) => input[field] !== undefined);
@@ -335,7 +336,7 @@ export function computeCompletionReadiness(task, subject = task.currentSubject |
   };
 }
 
-export function resolveCompletionSubject(task, subject = null) {
+function resolveCompletionSubject(task, subject = null) {
   if (subject && typeof subject === "object") return subject;
   if (typeof subject === "string" && subject.trim()) {
     return subjectFromRevision(task.currentSubject, subject, task.updatedAt || task.createdAt);

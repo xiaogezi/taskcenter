@@ -55,7 +55,7 @@ export function assertNoSymlinks(path) {
   }
 }
 
-export function parseAutomationMemory(content) {
+function parseAutomationMemory(content) {
   if (Buffer.byteLength(content) > 65536) throw new Error("自动化 memory 超出 64 KiB 上限。");
   const match = /^# instory-pca-2\r?\n\r?\n```json\r?\n([\s\S]+)\r?\n```\r?\n?$/.exec(content);
   if (!match) throw new Error("自动化 memory 必须是固定标题和唯一 JSON 区块。");

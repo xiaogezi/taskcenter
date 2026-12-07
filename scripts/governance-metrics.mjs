@@ -1,20 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-export function readTaskEvents(path) {
-  if (!path || !existsSync(path)) return [];
-  return readFileSync(path, "utf8").split("\n").flatMap((line) => {
-    if (!line.trim()) return [];
-    try { return [JSON.parse(line)]; } catch { return []; }
-  });
-}
-
 // ── 门禁重复拒绝即时检测 ──────────────────────────────────────────────
 // 拒绝发生时由 Hook/CLI 上报安全字段（分类/时间/Session/task/run），服务端
 // 同步评估短窗口去重后的批量与重复拒绝；不持久化原始命令、错误正文或敏感文本。
 
-export const GATE_DENIAL_WINDOW_MS = 3_600_000;
-export const GATE_DENIAL_DEDUPE_MS = 60_000;
+const GATE_DENIAL_WINDOW_MS = 3_600_000;
+const GATE_DENIAL_DEDUPE_MS = 60_000;
 export const GATE_DENIAL_BATCH_TASKS = 3;
 export const GATE_DENIAL_BATCH_RUNS = 5;
 export const GATE_DENIAL_CONSECUTIVE = 3;
@@ -114,12 +106,12 @@ export function classifyGateDenial(input) {
   return "gate_other";
 }
 
-export function sanitizeGateDenialId(value) {
+function sanitizeGateDenialId(value) {
   const text = String(value || "").trim();
   return /^[A-Za-z0-9._:-]{1,200}$/.test(text) ? text : "";
 }
 
-export function sanitizeGateDenialFailureKind(value) {
+function sanitizeGateDenialFailureKind(value) {
   const text = String(value || "").trim();
   return KNOWN_FAILURE_KINDS.has(text) ? text : "";
 }

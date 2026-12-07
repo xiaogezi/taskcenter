@@ -16,7 +16,7 @@ import { computeCompletionReadiness, sameSubject } from "./completion-state.mjs"
 import { readAcceptancePolicy, autoAcceptanceEvent } from "./acceptance-policy.mjs";
 import { autoArchiveReason, autoArchiveEvent, maintenanceOwnsTask, maintenanceStatePath } from "./task-auto-archive.mjs";
 
-export const taskReconcileStatePath = process.env.TASKCENTER_TASK_RECONCILE_STATE_PATH || `${taskReconcilePath}.state.json`;
+const taskReconcileStatePath = process.env.TASKCENTER_TASK_RECONCILE_STATE_PATH || `${taskReconcilePath}.state.json`;
 const appendReconciliation = row => appendRotatingAudit(taskReconcilePath, row, 20 * 1024 * 1024);
 
 const ACTIVE_TASK_STATUSES = new Set(["planned", "in_progress", "blocked"]);

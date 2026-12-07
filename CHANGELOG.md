@@ -4,6 +4,9 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 将一次性 Session merge 历史修复工具移至 `archive/recover-session-merge-tasks.mjs`；旧 `scripts/` 调用路径不再支持。运行必须显式设置 `TASKCENTER_ALLOW_HISTORICAL_RECOVERY=1`、指定仓库外隔离副本 `TASKCENTER_HISTORICAL_RECOVERY_ROOT`，并传入 `--confirm-historical-recovery`；拒绝文件级符号链接、reconcile 硬链接和预存临时文件。
+
+
 - 后台服务和 MCP 启动器共用显式运行目录；保护目录切换中的实例归属检查，正式发布保留显式 PCA 安装位置；PCA 不可用或辅助审计写入失败不会让已入账任务返回失败。
 
 - 修复后台监督器在心跳或子进程记录写入异常时退出；端口仍被占用时保留进程记录，不停止未知进程。

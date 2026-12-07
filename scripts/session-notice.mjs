@@ -12,7 +12,7 @@ const policyVersion = 1;
 const offerTtlMs = 120_000;
 export const sessionNoticeDeadlineMs = 500;
 
-export function noticeTaskBinding(tasks) {
+function noticeTaskBinding(tasks) {
   const eligible = tasks.filter(task => task.status !== "cancelled" && !task.supersededBy);
   const active = eligible.find(occupiesSession);
   const task = active || eligible.toSorted((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];

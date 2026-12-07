@@ -13,6 +13,7 @@ import { recommendTaskClose } from "./session-lifecycle.mjs";
 import { boundedResponse } from "./bounded-response.mjs";
 import { classifyGateDenial, evaluateGateDenials } from "./governance-metrics.mjs";
 import { sessionIdPattern } from "./session-allowlist.mjs";
+import { TASK_ENUMS } from "./task-contract-enums.mjs";
 
 const controlServerUrl = process.env.TASKCENTER_CONTROL_URL || "http://127.0.0.1:3001";
 const acceptanceToken = process.env.TASKCENTER_ACCEPTANCE_TOKEN || "";
@@ -20,12 +21,12 @@ const localMcpTokenPath = resolve(process.env.TASKCENTER_MCP_TOKEN_PATH || join(
 const server = new McpServer({ name: "taskcenter-task-server", version: TASKCENTER_VERSION });
 const toolRegistry = schemaToolRegistry(server, process.env.TASKCENTER_MCP_SCHEMA_MODE || "compact");
 const noticePilot = String(process.env.TASKCENTER_SESSION_NOTICE_PILOT || "").trim().toLowerCase();
-const verificationKind = z.enum(["test", "build", "lint", "static_check", "device", "manual", "security", "performance", "other"]);
+const verificationKind = z.enum(TASK_ENUMS.verificationKinds);
 const taskReuseDecision = z.enum(["reuse", "create_new", "uncertain"]);
-const operationalResponseMode = z.enum(["summary", "full"]).default("full");
-const responseMode = z.enum(["summary", "full"]).default("summary");
-const actorIdentity = z.object({ type: z.enum(["human", "agent", "ci", "review_platform", "task_platform", "other"]), id: z.string().min(1).max(200), display_name: z.string().max(200).optional(), provider: z.string().max(200).optional(), session_id: z.string().max(200).optional() }).strict();
-const subjectReference = z.object({ type: z.enum(["git_commit", "git_worktree_snapshot", "pull_request_head", "artifact", "document_version", "external", "none"]), value: z.string().max(500).optional(), repository: z.string().max(300).optional(), branch: z.string().max(300).optional(), observed_at: z.string().datetime({ offset: true }) }).strict();
+const operationalResponseMode = z.enum(TASK_ENUMS.responseModes).default("full");
+const responseMode = z.enum(TASK_ENUMS.responseModes).default("summary");
+const actorIdentity = z.object({ type: z.enum(TASK_ENUMS.actorTypes), id: z.string().min(1).max(200), display_name: z.string().max(200).optional(), provider: z.string().max(200).optional(), session_id: z.string().max(200).optional() }).strict();
+const subjectReference = z.object({ type: z.enum(TASK_ENUMS.subjectTypes), value: z.string().max(500).optional(), repository: z.string().max(300).optional(), branch: z.string().max(300).optional(), observed_at: z.string().datetime({ offset: true }) }).strict();
 const acceptanceCriterion = z.union([z.string().min(1).max(500), z.object({ id: z.string().min(1).max(120), description: z.string().min(1).max(500), required: z.boolean() }).strict()]);
 const verificationRequirement = z.object({
   id: z.string().min(1).max(120),
@@ -41,20 +42,20 @@ const unverifiedRequirement = z.object({
 }).strict();
 const reviewFinding = z.object({
   finding_id: z.string().min(1).max(160), fingerprint: z.string().min(1).max(200), category: z.string().max(120).default("unknown"),
-  severity: z.enum(["p0", "p1", "p2", "p3", "unknown"]).default("unknown"),
-  validity: z.enum(["valid", "duplicate", "false_positive", "unknown"]).default("unknown"),
-  status: z.enum(["resolved", "unresolved"]).default("unresolved"),
+  severity: z.enum(TASK_ENUMS.findingSeverities).default("unknown"),
+  validity: z.enum(TASK_ENUMS.findingValidities).default("unknown"),
+  status: z.enum(TASK_ENUMS.findingStatuses).default("unresolved"),
 }).strict();
 const reviewCycleFields = {
   cycle_id: z.string().min(1).max(120), cycle_number: z.number().int().positive().optional(), subject_ref: subjectReference,
-  reviewer: actorIdentity, model: z.string().min(1).max(120), review_scope: z.enum(["full", "incremental"]),
-  base_attestation_id: z.string().max(120).optional(), phase: z.enum(["pending_review", "reviewing", "fixing", "verifying", "completed"]).optional(),
+  reviewer: actorIdentity, model: z.string().min(1).max(120), review_scope: z.enum(TASK_ENUMS.reviewScopes),
+  base_attestation_id: z.string().max(120).optional(), phase: z.enum(TASK_ENUMS.reviewCyclePhases).optional(),
   implementation_ready_at: z.string().datetime({ offset: true }).optional(), review_requested_at: z.string().datetime({ offset: true }).optional(),
   review_started_at: z.string().datetime({ offset: true }).optional(), review_finished_at: z.string().datetime({ offset: true }).optional(),
   fix_started_at: z.string().datetime({ offset: true }).optional(), fix_finished_at: z.string().datetime({ offset: true }).optional(),
   verification_finished_at: z.string().datetime({ offset: true }).optional(), review_active_ms: z.number().int().nonnegative().optional(),
   fix_active_ms: z.number().int().nonnegative().optional(), verification_active_ms: z.number().int().nonnegative().optional(),
-  wait_reason: z.string().max(500).optional(), outcome: z.enum(["pending", "changes_requested", "approved", "rejected", "cancelled"]).optional(),
+  wait_reason: z.string().max(500).optional(), outcome: z.enum(TASK_ENUMS.reviewCycleOutcomes).optional(),
   occurred_at: z.string().datetime({ offset: true }).optional(),
 };
 const taskFields = {
@@ -95,15 +96,15 @@ const taskFields = {
   contract_revision: z.number().int().positive().optional().describe("证据产生时的 contractRevision；缺省仅兼容1，变更后重新验证"),
   scope: z.array(z.string().min(1).max(500)).max(50).optional(),
   non_goals: z.array(z.string().max(500)).max(50).optional(),
-  workflow_profile: z.enum(["fast", "standard", "strict"]).optional(),
-  review_policy: z.enum(["not_required", "recommended", "required"]).optional(),
-  execution_environment: z.enum(["local", "worktree", "ci", "remote", "other"]).optional(),
+  workflow_profile: z.enum(TASK_ENUMS.workflowProfiles).optional(),
+  review_policy: z.enum(TASK_ENUMS.reviewPolicies).optional(),
+  execution_environment: z.enum(TASK_ENUMS.executionEnvironments).optional(),
   verification_plan: z.array(verificationRequirement).max(30).optional(),
   revision: z.string().max(200).optional().describe("Git revision 或明确的工作区快照标识"),
   subject_ref: subjectReference.optional(),
   actor: actorIdentity.optional(),
   occurred_at: z.string().datetime({ offset: true }).optional(),
-  workspace_policy: z.object({ version: z.string().max(80).optional(), require_independent_review: z.boolean().optional(), allowed_acceptance_sources: z.array(z.enum(["human", "pull_request", "ci", "task_platform", "context_agent", "manual", "other"])).optional(), allowed_acceptance_actors: z.array(z.string().max(200)).optional() }).strict().optional(),
+  workspace_policy: z.object({ version: z.string().max(80).optional(), require_independent_review: z.boolean().optional(), allowed_acceptance_sources: z.array(z.enum(TASK_ENUMS.acceptanceSources)).optional(), allowed_acceptance_actors: z.array(z.string().max(200)).optional() }).strict().optional(),
 };
 
 toolRegistry.register("taskcenter_agent_capabilities", {
@@ -136,9 +137,9 @@ toolRegistry.register("taskcenter_task_begin", {
     non_goals: z.array(z.string().max(500)).max(50).default([]),
     acceptance_criteria: z.array(acceptanceCriterion).min(1).max(50),
     plan: z.array(z.string().min(1).max(500)).min(1).max(20),
-    workflow_profile: z.enum(["fast", "standard", "strict"]).default("fast"),
-    review_policy: z.enum(["not_required", "recommended", "required"]).default("recommended"),
-    execution_environment: z.enum(["local", "worktree", "ci", "remote", "other"]).optional(),
+    workflow_profile: z.enum(TASK_ENUMS.workflowProfiles).default("fast"),
+    review_policy: z.enum(TASK_ENUMS.reviewPolicies).default("recommended"),
+    execution_environment: z.enum(TASK_ENUMS.executionEnvironments).optional(),
     verification_plan: z.array(verificationRequirement).max(30).default([]),
     agent: z.enum(AGENT_IDS).default("unknown"),
     provider: z.string().max(80).optional(),
@@ -198,13 +199,13 @@ toolRegistry.register("taskcenter_task_close", {
     close_all_requirements: z.object({ status: z.enum(["passed", "failed"]), evidence_refs: z.array(z.string().min(1).max(500)).min(1).max(30), note: z.string().max(1_000).optional() }).strict().optional(),
     close_requirements: z.array(z.object({
       contract_revision: z.number().int().positive().optional(),
-      requirement_id: z.string().min(1).max(120), status: z.enum(["pending", "passed", "failed", "not_applicable"]),
+      requirement_id: z.string().min(1).max(120), status: z.enum(TASK_ENUMS.requirementStatuses),
       evidence_refs: z.array(z.string().min(1).max(500)).max(30).default([]), checked_at: z.string().datetime({ offset: true }).optional(),
       checked_by: z.union([actorIdentity, z.string().max(200)]).optional(), subject_ref: subjectReference.optional(), revision: z.string().max(200).optional(), note: z.string().max(1_000).optional(),
     }).strict()).max(50).default([]),
     close_verifications: z.array(z.object({
       contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), requirement_id: z.string().max(120).optional(), kind: verificationKind,
-      command_or_probe: z.string().max(1_000).optional(), status: z.enum(["passed", "failed", "skipped"]), exit_code: z.number().int().optional(),
+      command_or_probe: z.string().max(1_000).optional(), status: z.enum(TASK_ENUMS.claimStatuses), exit_code: z.number().int().optional(),
       revision: z.string().max(200).optional(), subject_ref: subjectReference.optional(), observed_at: z.string().datetime({ offset: true }),
       producer: z.union([actorIdentity, z.string().min(1).max(200)]), producer_session_id: z.string().max(200).optional(),
       evidence_ref: z.string().max(500).optional(), artifact_refs: z.array(z.string().max(500)).max(30).optional(), summary: z.string().max(1_000).optional(),
@@ -218,7 +219,7 @@ toolRegistry.register("taskcenter_task_requirement_report", {
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     contract_revision: z.number().int().positive().optional(),
-    requirement_id: z.string().min(1).max(120), status: z.enum(["pending", "passed", "failed", "not_applicable"]),
+    requirement_id: z.string().min(1).max(120), status: z.enum(TASK_ENUMS.requirementStatuses),
     evidence_refs: z.array(z.string().min(1).max(500)).max(30).default([]), checked_at: z.string().datetime({ offset: true }).optional(), response_mode: responseMode,
     checked_by: z.union([actorIdentity, z.string().max(200)]).optional(), subject_ref: subjectReference.optional(), revision: z.string().max(200).optional(), note: z.string().max(1_000).optional(), occurred_at: z.string().datetime({ offset: true }).optional(),
   }).strict(),
@@ -230,7 +231,7 @@ toolRegistry.register("taskcenter_task_verification_report", {
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), requirement_id: z.string().max(120).optional(), kind: verificationKind,
-    command_or_probe: z.string().max(1_000).optional(), status: z.enum(["passed", "failed", "skipped"]), exit_code: z.number().int().optional(),
+    command_or_probe: z.string().max(1_000).optional(), status: z.enum(TASK_ENUMS.claimStatuses), exit_code: z.number().int().optional(),
     revision: z.string().max(200).optional(), subject_ref: subjectReference.optional(), observed_at: z.string().datetime({ offset: true }), producer: z.union([actorIdentity, z.string().min(1).max(200)]),
     producer_session_id: z.string().max(200).optional(), evidence_ref: z.string().max(500).optional(),
     artifact_refs: z.array(z.string().max(500)).max(30).optional(), summary: z.string().max(1_000).optional(), response_mode: responseMode,
@@ -244,11 +245,11 @@ toolRegistry.register("taskcenter_task_review_report", {
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), reviewer: z.union([actorIdentity, z.string().min(1).max(200)]), reviewer_session_id: z.string().max(200).optional(),
     revision: z.string().max(200).optional(), subject_ref: subjectReference.optional(), scope: z.string().min(1).max(1_000), review_contract_version: z.enum(["v2", "v3"]).default("v2"),
-    spec_verdict: z.enum(["compliant", "issues_found", "not_evaluated"]), quality_verdict: z.enum(["approved", "needs_fixes", "not_evaluated"]), verdict: z.enum(["approved", "changes_requested", "rejected"]),
+    spec_verdict: z.enum(TASK_ENUMS.specVerdicts), quality_verdict: z.enum(TASK_ENUMS.qualityVerdicts), verdict: z.enum(TASK_ENUMS.reviewVerdicts),
     unverified_requirements: z.array(unverifiedRequirement).max(50).default([]),
     unresolved_findings: z.number().int().min(0), observed_at: z.string().datetime({ offset: true }), authorization_id: z.string().max(200).optional(),
     finding_refs: z.array(z.string().max(500)).max(50).optional(), summary: z.string().max(1_000).optional(), response_mode: responseMode,
-    cycle_id: z.string().max(120).optional(), cycle_number: z.number().int().positive().optional(), review_scope: z.enum(["full", "incremental"]).optional(),
+    cycle_id: z.string().max(120).optional(), cycle_number: z.number().int().positive().optional(), review_scope: z.enum(TASK_ENUMS.reviewScopes).optional(),
     base_attestation_id: z.string().max(120).optional(), reviewed_files: z.array(z.string().max(500)).max(500).optional(),
     changed_files_since_previous_review: z.array(z.string().max(500)).max(500).optional(), findings: z.array(reviewFinding).max(500).optional(),
   }).strict(),
@@ -269,12 +270,12 @@ toolRegistry.register("taskcenter_task_phase_report", {
     task_id: z.string().min(1).max(200),
     session_id: z.string().min(1).max(200),
     event_id: z.string().min(1).max(200),
-    phase: z.enum(["planning", "implementing", "verifying", "reviewing", "reworking", "waiting_external"]),
-    transition: z.enum(["started", "paused", "resumed", "finished"]),
+    phase: z.enum(TASK_ENUMS.taskPhases),
+    transition: z.enum(TASK_ENUMS.phaseTransitions),
     occurred_at: z.string().datetime({ offset: true }),
     subject_ref: subjectReference,
     reason: z.string().min(1).max(1_000),
-    activity_source: z.enum(["agent", "review_cycle", "build_wait", "external_wait", "other"]),
+    activity_source: z.enum(TASK_ENUMS.activitySources),
     activity_id: z.string().min(1).max(200).optional(),
     review_cycle_id: z.string().min(1).max(120).optional(),
     response_mode: responseMode,
@@ -287,8 +288,8 @@ toolRegistry.register("taskcenter_task_diagnostic_report", {
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     case_id: z.string().min(1).max(120), observed_at: z.string().datetime({ offset: true }), started_at: z.string().datetime({ offset: true }), root_cause_at: z.string().datetime({ offset: true }).optional(),
-    outcome: z.enum(["resolved", "unresolved"]), hypothesis_count: z.number().int().min(0), failed_fix_count: z.number().int().min(0), rollback_count: z.number().int().min(0),
-    fresh_verification: z.enum(["passed", "failed", "not_run"]), evidence_refs: z.array(z.string().max(500)).max(30).default([]), note: z.string().max(1_000).optional(), response_mode: responseMode,
+    outcome: z.enum(TASK_ENUMS.findingStatuses), hypothesis_count: z.number().int().min(0), failed_fix_count: z.number().int().min(0), rollback_count: z.number().int().min(0),
+    fresh_verification: z.enum(TASK_ENUMS.freshVerificationStatuses), evidence_refs: z.array(z.string().max(500)).max(30).default([]), note: z.string().max(1_000).optional(), response_mode: responseMode,
   }).strict(),
 }, async ({ session_id, task_id, event_id, response_mode, ...diagnostic_observation }) => report("diagnostic.reported", { session_id, task_id, event_id, response_mode, diagnostic_observation }));
 
@@ -325,7 +326,7 @@ toolRegistry.register("taskcenter_task_import_evidence", {
 toolRegistry.register("taskcenter_task_acceptance_report", {
   title: "独立上报 TaskCenter 验收",
   description: "供已配置独立验收凭据的人工、CI、PR 或任务平台适配器上报 AcceptanceRecord；普通执行 Agent 不应配置该凭据。",
-  inputSchema: z.object({ task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(), outcome: z.enum(["accepted", "rejected"]), occurred_at: z.string().datetime({ offset: true }).optional(), acceptance_record: z.object({ contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), source: z.enum(["human", "pull_request", "ci", "task_platform", "context_agent", "manual", "other"]), actor: actorIdentity, subject_ref: subjectReference.optional(), observed_at: z.string().datetime({ offset: true }), authorization_id: z.string().max(200).optional(), evidence_refs: z.array(z.string().max(500)).max(30).optional(), reason: z.string().max(1_000).optional() }).strict(), response_mode: responseMode }).strict(),
+  inputSchema: z.object({ task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(), outcome: z.enum(["accepted", "rejected"]), occurred_at: z.string().datetime({ offset: true }).optional(), acceptance_record: z.object({ contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), source: z.enum(TASK_ENUMS.acceptanceSources), actor: actorIdentity, subject_ref: subjectReference.optional(), observed_at: z.string().datetime({ offset: true }), authorization_id: z.string().max(200).optional(), evidence_refs: z.array(z.string().max(500)).max(30).optional(), reason: z.string().max(1_000).optional() }).strict(), response_mode: responseMode }).strict(),
 }, async (input) => postAcceptance(input));
 
 toolRegistry.register("taskcenter_task_query", {
@@ -334,7 +335,7 @@ toolRegistry.register("taskcenter_task_query", {
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(),
     task_id: z.string().max(200).optional(),
-    view: z.enum(["summary", "full"]).optional(),
+    view: z.enum(TASK_ENUMS.responseModes).optional(),
     status: z.string().min(1).max(100).optional(),
     include_archived: z.boolean().optional(),
     limit: z.number().int().min(1).max(200).optional(),

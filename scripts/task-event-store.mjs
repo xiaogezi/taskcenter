@@ -121,7 +121,9 @@ export class TaskEventStore {
     const descriptor = openSync(this.source, "r"), block = Buffer.allocUnsafe(64 * 1024);
     let checked = 0;
     try {
-      for (const row of this.db.prepare("SELECT position,bytes,sha256 FROM source_blocks ORDER BY position").iterate()) {
+      // Keep StatementSync strongly reachable until the source-prefix scan finishes.
+      const sourceBlockRows = this.db.prepare("SELECT position,bytes,sha256 FROM source_blocks ORDER BY position");
+      for (const row of sourceBlockRows.iterate()) {
         const bytes = readSync(descriptor, block, 0, row.bytes, row.position);
         if (bytes !== row.bytes || createHash("sha256").update(block.subarray(0, bytes)).digest("hex") !== row.sha256) return false;
         checked += bytes;
@@ -226,7 +228,9 @@ export class TaskEventStore {
     if (type) { where.push("type=?"); args.push(type); }
     if (switches) where.push("is_switch=1");
     if (since) { where.push("recorded_at>=?"); args.push(since); }
-    for (const row of this.db.prepare(`SELECT payload FROM events${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq`).iterate(...args)) yield JSON.parse(row.payload);
+    // Keep StatementSync alive across generator yields; do not chain prepare().iterate().
+    const eventRows = this.db.prepare(`SELECT payload FROM events${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq`);
+    for (const row of eventRows.iterate(...args)) yield JSON.parse(row.payload);
   }
   recentTaskEvents(taskId, limit = 100) {
     this.sync();
@@ -296,7 +300,10 @@ export class TaskEventStore {
         position += compressed.length; batch = [];
       };
       try {
-        for (const row of this.db.prepare(`SELECT e.seq,e.payload,d.payload AS detail FROM events e LEFT JOIN tool_details d ON d.seq=e.seq WHERE e.${predicate} ORDER BY e.seq`).iterate()) {
+        // Keep StatementSync strongly reachable for the full iterator lifetime.
+        // Chaining prepare().iterate() lets GC finalize the native statement mid-scan on Node 22.
+        const archiveRows = this.db.prepare(`SELECT e.seq,e.payload,d.payload AS detail FROM events e LEFT JOIN tool_details d ON d.seq=e.seq WHERE e.${predicate} ORDER BY e.seq`);
+        for (const row of archiveRows.iterate()) {
           batch.push(JSON.stringify({ seq: row.seq, event: JSON.parse(row.payload), ...(row.detail ? { detail: JSON.parse(row.detail) } : {}) }) + "\n");
           count++;
           if (batch.length >= 256) flush();
@@ -323,7 +330,8 @@ export class TaskEventStore {
         try { fsyncSync(directory); } finally { closeSync(directory); }
       }
       const identity = this.db.prepare("INSERT OR REPLACE INTO cold_tool_ids VALUES(?,?,?,?,?)");
-      for (const row of this.db.prepare(`SELECT seq,event_id,task_id,payload FROM events WHERE ${predicate}`).iterate()) {
+      const identityRows = this.db.prepare(`SELECT seq,event_id,task_id,payload FROM events WHERE ${predicate}`);
+      for (const row of identityRows.iterate()) {
         const event = JSON.parse(row.payload);
         identity.run(row.event_id, row.task_id, row.seq, event.storage_fingerprint || eventFingerprint(event), archive);
       }

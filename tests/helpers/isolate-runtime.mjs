@@ -19,3 +19,7 @@ Object.assign(process.env, {
 });
 // Individual fixtures own their child lifetimes. Cleanup after their after hooks.
 process.once("exit", () => rmSync(root, { recursive: true, force: true }));
+
+export function runtimePaths(root, files) {
+  return Object.fromEntries(Object.entries(files).map(([key, file]) => [key, join(root, file)]));
+}
