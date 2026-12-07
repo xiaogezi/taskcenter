@@ -1,4 +1,4 @@
-import { constants, closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import { constants, closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
 // Historical one-off repair. Require an explicit, external data copy; never default to repo data.
@@ -41,7 +41,7 @@ function appendRegularFile(path, content) {
     if (!info.isFile() || info.nlink > 1) {
       throw new Error(`历史恢复日志不是独立普通文件：${path}`);
     }
-    writeSync(descriptor, content, null, "utf8");
+    writeFileSync(descriptor, content);
   } finally {
     closeSync(descriptor);
   }
