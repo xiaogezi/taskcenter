@@ -14,7 +14,7 @@ Keep all session handling local and preserve the privacy boundary documented in 
 
 ## Before you commit
 
-Local checks are the source of verification for this repository. The GitHub Actions CI workflow is disabled for both pushes to `main` and pull requests. After installing dependencies with `npm ci`, run these commands from the repository root.
+Run the local checks before committing. [TaskCenter CI](.github/workflows/ci-validation.yml) also runs on pushes to `main` and on pull requests targeting `main`. Ubuntu and macOS run the test suite and production build; macOS also checks the calibrated production budget. Windows runs lint and type checks without the full test suite or production budget. CI does not replace checks needed on your target platform. After installing dependencies with `npm ci`, run these commands from the repository root.
 
 ```sh
 npm run sync
