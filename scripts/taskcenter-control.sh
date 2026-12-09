@@ -17,4 +17,7 @@ if [[ -z "$NODE_COMMAND" ]]; then
     echo "启动失败：没有找到 Node.js。"
     exit 1
 fi
-exec "$NODE_COMMAND" "$PROJECT_DIR/scripts/taskcenter-control.mjs" "${1:-status}"
+if [[ "$#" -eq 0 ]]; then
+    set -- status
+fi
+exec "$NODE_COMMAND" "$PROJECT_DIR/scripts/taskcenter-control.mjs" "$@"

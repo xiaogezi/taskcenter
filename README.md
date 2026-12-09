@@ -121,6 +121,18 @@ macOS 可安装桌面快捷入口：
 npm run desktop:install
 ```
 
+macOS 13 或更新版本可另装「本机服务」菜单栏 App：
+
+```bash
+npm run desktop:services
+```
+
+在 Finder 或聚焦搜索打开 `~/Applications/本机服务.app`。展开服务条目查看详情并启动或重启。TaskCenter 重启需要确认，会短暂影响 Codex 工具与门禁。PCA 重启会等待在途操作，存在待恢复操作时显示拒绝原因。退出 App 只退出菜单栏界面。
+
+安装默认从 TaskCenter 相邻的 `ProjectContextAgent` 目录接入 PCA，可通过 `PCA_PROJECT_ROOT` 指定。安装到其他位置时可设置 `LOCAL_SERVICES_APP_PATH`。更新 App 前退出并把上一版移到备份位置，再运行安装命令。服务安装目录变化后需要重新打包。
+
+新增服务时，在 [LocalServices.swift](scripts/macos/LocalServices.swift) 提供只读探测及支持的操作，在 [LocalServicesApp.swift](scripts/macos/LocalServicesApp.swift) 的入口登记。重启或启动成功由操作后的健康复查确认。菜单运行日志可用 `log show --last 10m --predicate 'subsystem == "com.taskcenter.local-services"'` 查询。
+
 ## 配置 MCP 与 Hook
 
 先输出基于当前克隆目录生成的配置：

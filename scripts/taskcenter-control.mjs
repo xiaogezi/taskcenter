@@ -44,24 +44,29 @@ const controlPort = portOf(healthUrl);
 const action = process.argv[2] || "status";
 const disruptionOverride = process.env.TASKCENTER_ALLOW_SERVICE_DISRUPTION === "1";
 
-mkdirSync(runtimeDir, { recursive: true });
-mkdirSync(logDir, { recursive: true });
-
 try {
-  await withLock(async () => {
-    if (action === "start") await startService();
-    else if (action === "stop") await stopService();
-    else if (action === "restart") {
-      await requireDisruptionAuthorization("restart");
-      await stopService({ allowMissing: true });
-      await sleep(500);
-      await startService();
-    } else if (action === "deploy") await deployService();
-    else if (action === "prune") await cleanupReleases({ dryRun: process.argv.includes("--dry-run") });
-    else if (action === "history") await showReleaseHistory();
-    else if (action === "status") await statusService();
-    else throw usageError();
-  });
+  if (action === "status" && process.argv[3] === "--json") {
+    const [control, web] = await Promise.all([fetchOk(healthUrl), fetchOk(dashboardUrl)]);
+    const owner = readManagedProcess();
+    console.log(JSON.stringify({ control, web, managed: Boolean(owner), pid: owner?.pid ?? null }));
+  } else {
+    mkdirSync(runtimeDir, { recursive: true });
+    mkdirSync(logDir, { recursive: true });
+    await withLock(async () => {
+      if (action === "start") await startService();
+      else if (action === "stop") await stopService();
+      else if (action === "restart") {
+        await requireDisruptionAuthorization("restart");
+        await stopService({ allowMissing: true });
+        await sleep(500);
+        await startService();
+      } else if (action === "deploy") await deployService();
+      else if (action === "prune") await cleanupReleases({ dryRun: process.argv.includes("--dry-run") });
+      else if (action === "history") await showReleaseHistory();
+      else if (action === "status") await statusService();
+      else throw usageError();
+    });
+  }
 } catch (error) {
   console.error(error.message);
   process.exitCode = Number(error.exitCode || 1);
@@ -820,7 +825,7 @@ function childResult(child, label) {
 }
 
 function usageError() {
-  const error = new Error("用法：node scripts/taskcenter-control.mjs {start|stop|restart|deploy|prune [--dry-run]|status|history}");
+  const error = new Error("用法：node scripts/taskcenter-control.mjs {start|stop|restart|deploy|prune [--dry-run]|status [--json]|history}");
   error.exitCode = 2;
   return error;
 }

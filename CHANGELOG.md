@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 新增独立的 macOS「本机服务」菜单栏 App，显示 TaskCenter 和 PCA Core 健康状态，可分别启动及受控重启。状态和操作通过服务适配器接入，便于继续添加服务。
+
 - 受控部署裁剪生产依赖时保留已构建版本的锁文件，避免 npm 重排字段导致产物指纹失配。Git 忽略控制面原子写入账本时使用的运行时临时文件。
 
 - 将一次性 Session merge 历史修复工具移至 `archive/recover-session-merge-tasks.mjs`；旧 `scripts/` 调用路径不再支持。运行必须显式设置 `TASKCENTER_ALLOW_HISTORICAL_RECOVERY=1`、指定仓库外隔离副本 `TASKCENTER_HISTORICAL_RECOVERY_ROOT`，并传入 `--confirm-historical-recovery`；拒绝文件级符号链接、reconcile 硬链接和预存临时文件。

@@ -1,6 +1,6 @@
 import "./helpers/isolate-runtime.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -44,13 +44,19 @@ test("production start uses the exported server without loading optional build t
 test("cross-platform controller reports a stopped isolated runtime", async () => {
   const root = await mkdtemp(join(tmpdir(), "taskcenter-control-"));
   try {
-    const result = await runNode(["scripts/taskcenter-control.mjs", "status"], {
+    const env = {
       TASKCENTER_RUNTIME_DIR: join(root, "runtime"),
       TASKCENTER_LOG_DIR: join(root, "logs"),
       TASKCENTER_DASHBOARD_URL: "http://127.0.0.1:9",
       TASKCENTER_HEALTH_URL: "http://127.0.0.1:9/health",
       TASKCENTER_NO_OPEN: "1",
-    });
+    };
+    const machineStatus = await runNode(["scripts/taskcenter-control.mjs", "status", "--json"], env);
+    assert.equal(machineStatus.code, 0, machineStatus.stderr);
+    assert.deepEqual(JSON.parse(machineStatus.stdout), { control: false, web: false, managed: false, pid: null });
+    assert.deepEqual(await readdir(root), [], "structured probes do not create runtime state");
+
+    const result = await runNode(["scripts/taskcenter-control.mjs", "status"], env);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /未运行/);
   } finally {
@@ -93,6 +99,18 @@ test("cross-platform controller starts, observes, and gracefully stops an isolat
     assert.equal(status.code, 0, status.stderr);
     assert.match(status.stdout, /运行中/);
 
+    const inspect = async (overrides = {}) => {
+      const result = await runNode(["scripts/taskcenter-control.mjs", "status", "--json"], { ...env, ...overrides });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const before = await inspect();
+    assert.ok(before.control && before.web && before.managed && before.pid > 0);
+    const partial = await inspect({ TASKCENTER_HEALTH_URL: "http://127.0.0.1:9/health" });
+    assert.deepEqual(partial, { ...before, control: false });
+    const unknown = await inspect({ TASKCENTER_RUNTIME_DIR: join(root, "other-runtime") });
+    assert.deepEqual(unknown, { ...before, managed: false, pid: null });
+
     for (const command of ["status", "start"]) {
       const wrongRuntime = await runNode(["scripts/taskcenter-control.mjs", command], {
         ...env,
@@ -112,6 +130,14 @@ test("cross-platform controller starts, observes, and gracefully stops an isolat
 
     const stillRunning = await runNode(["scripts/taskcenter-control.mjs", "status"], env);
     assert.equal(stillRunning.code, 0, stillRunning.stderr);
+
+    const restarted = await runNode(["scripts/taskcenter-control.mjs", "restart"], {
+      ...env,
+      TASKCENTER_ALLOW_SERVICE_DISRUPTION: "1",
+    });
+    assert.equal(restarted.code, 0, restarted.stderr);
+    const after = await inspect();
+    assert.ok(after.control && after.web && after.managed && after.pid !== before.pid);
 
     const stopped = await runNode(["scripts/taskcenter-control.mjs", "stop"], {
       ...env,
