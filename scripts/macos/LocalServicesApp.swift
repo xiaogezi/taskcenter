@@ -50,7 +50,7 @@ final class LocalServicesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let refresh = NSMenuItem(title: "刷新状态", action: #selector(refreshStatus), keyEquivalent: "r")
         refresh.target = self
         menu.addItem(refresh)
-        menu.addItem(withTitle: "退出本机服务", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "退出 LocalApp", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let icon = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         icon.menu = menu
         statusItem = icon
@@ -102,10 +102,16 @@ final class LocalServicesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let needsAttention = monitor.rows.values.contains {
             $0.error != nil || $0.status.health != .healthy && $0.status.health != .checking
         }
-        let symbol = needsAttention ? "exclamationmark.circle" : "server.rack"
-        statusItem?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "本机服务")
+        let symbol = needsAttention ? "exclamationmark.circle.fill" : "server.rack"
+        let colors: [NSColor] = needsAttention ? [.systemOrange] : [.systemCyan, .systemBlue]
+        let appearance = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+            .applying(.init(paletteColors: colors))
+        let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: "LocalApp")?
+            .withSymbolConfiguration(appearance)
+        icon?.isTemplate = false
+        statusItem?.button?.image = icon
         statusItem?.button?.toolTip = summary
-        statusItem?.button?.setAccessibilityLabel("本机服务，" + summary)
+        statusItem?.button?.setAccessibilityLabel("LocalApp，" + summary)
     }
 
     private struct MenuCommand {
@@ -120,7 +126,7 @@ struct LocalServicesMain {
     static func main() async {
         guard let taskCenter = Bundle.main.object(forInfoDictionaryKey: "TaskCenterProjectRoot") as? String,
               let pca = Bundle.main.object(forInfoDictionaryKey: "PCAProjectRoot") as? String else {
-            fputs("缺少本机服务安装路径。\n", stderr)
+            fputs("LocalApp 缺少服务安装路径。\n", stderr)
             exit(1)
         }
         let services = [BuiltInServices.taskCenter(root: taskCenter), BuiltInServices.pca(root: pca)]

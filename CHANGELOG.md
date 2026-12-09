@@ -4,7 +4,7 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
-- 新增独立的 macOS「本机服务」菜单栏 App，显示 TaskCenter 和 PCA Core 健康状态，可分别启动及受控重启。状态和操作通过服务适配器接入，便于继续添加服务。
+- 新增独立的 macOS 菜单栏应用 LocalApp，使用亮蓝应用图标，显示 TaskCenter 和 PCA Core 健康状态，可分别启动及受控重启。状态和操作通过服务适配器接入，便于继续添加服务。
 
 - 受控部署裁剪生产依赖时保留已构建版本的锁文件，避免 npm 重排字段导致产物指纹失配。Git 忽略控制面原子写入账本时使用的运行时临时文件。
 
