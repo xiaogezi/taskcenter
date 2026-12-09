@@ -54,7 +54,6 @@
     "control": "node scripts/control-server.mjs",
     "integrations:print": "node scripts/print-integrations.mjs",
     "desktop:install": "bash scripts/macos/build-taskcenter-app.sh",
-    "desktop:services": "bash scripts/macos/build-local-services-app.sh",
     "test": "npm run sync:test && npm run build && node scripts/run-tests.mjs",
     "test:integration": "npm run sync && npm run build && node scripts/run-tests.mjs --integration",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .vinext --ignore-pattern .wrangler --ignore-pattern .local --ignore-pattern .delegate --ignore-pattern .planning --ignore-pattern .runs --ignore-pattern project-context/.obsidian --ignore-pattern project-context/.claudian",
