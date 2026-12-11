@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { inspectionWords } from "./inspection-command.mjs";
 import { isTrustedCliEntry } from "./trusted-cli-identity.mjs";
 
@@ -88,12 +88,12 @@ export function agyExplorationAllowed(command, sessionId, options = {}) {
     && !["session_id", "turn_id", "task_id"].some(key => Object.hasOwn(input, key)));
 }
 
-export const jevRerankArtifacts = {
+const jevRerankArtifacts = {
   "jev-rerank": "4f478a3fa6e050bd358587923dfe94f4ea2f4c355b0db683bca58a0a4a165142",
   "jev_rerank.py": "1982c4214321df3260bad1922befef23e38fd64f12c333ebf4aec59d8c5bbf13",
 };
 
-export function trustedRerankEntry(entry, { home = homedir(), env = process.env, artifacts = jevRerankArtifacts, onMismatch } = {}) {
+function trustedRerankEntry(entry, { home = homedir(), env = process.env, artifacts = jevRerankArtifacts, onMismatch } = {}) {
   if (env.PYTHONSTARTUP || env.PYTHONPATH || env.PYTHONHOME) return null;
   const root = join(home, "Documents/project/jev-rerank");
   const installed = join(root, "jev-rerank");
@@ -149,7 +149,7 @@ export function rerankExplorationAllowed(command, options = {}) {
     const arg = args[i];
     if (arg === "--mode" || arg.startsWith("--mode=")) {
       mode = arg === "--mode" ? args[++i] : arg.slice("--mode=".length);
-      if (!["code", "text", "image"].includes(mode)) return false;
+      if (!["code", "text"].includes(mode)) return false;
     } else if (arg === "--no-log") {
       continue;
     } else if (arg === "--model") {
@@ -169,10 +169,7 @@ export function rerankExplorationAllowed(command, options = {}) {
   if (!data || typeof data !== "object" || Array.isArray(data)
     || typeof data.query !== "string" || !data.query.trim()
     || !Array.isArray(data.candidates) || data.candidates.length < 1 || data.candidates.length > 100) return false;
-  const sensitive = /(?:^|[/\\])(?:auth\.json|\.env(?:\.[^/\\]+)?|id_rsa|id_ed25519)(?:$|[/\\])/;
-  return data.candidates.every(candidate => {
-    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
-    if (mode !== "image") return !Object.hasOwn(candidate, "image");
-    return typeof candidate.image === "string" && isAbsolute(candidate.image) && !sensitive.test(candidate.image);
-  });
+  // The no-task exception accepts inline text only. Image mode reads and sends local files.
+  return data.candidates.every(candidate => candidate && typeof candidate === "object"
+    && !Array.isArray(candidate) && !Object.hasOwn(candidate, "image"));
 }
