@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- jev-rerank 免任务通道只接受内联文本与代码；需读取和发送图片文件时继续走正常授权流程。
+
 - 新增 Antigravity 单参数 Jev explore 与 jev-rerank `--json` 的免活跃任务只读通道，绑定真实宿主会话、审核 SHA-256 和严格载荷校验；保留 Codex 原命令改写及其他执行门禁。
 
 - macOS 菜单栏应用 LocalApp 迁到独立仓库。TaskCenter 保留原桌面入口和供 LocalApp 使用的只读结构化状态命令。
