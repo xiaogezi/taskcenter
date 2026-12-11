@@ -4,7 +4,8 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { createHookTransport } from "./hook-transport.mjs";
 import { occupiesSession } from "../lib/task-workspace.mjs";
@@ -14,7 +15,7 @@ import { classifyGateDenial, evaluateGateDenials, formatGateDenialAssessment, NO
 import { inspectManagedReport, inspectManagedReportContent, repairManagedReportHash } from "./scheduled-report-probe.mjs";
 import { sessionRegistryPath, setSessionScheduledReadonlyProfile } from "./task-ledger.mjs";
 import { inspectionBatch } from "./inspection-command.mjs";
-import { explorationArgs, explorationCommand } from "./jev-inspection.mjs";
+import { agyExplorationAllowed, explorationArgs, explorationCommand, rerankExplorationAllowed, rerankExplorationArgs } from "./jev-inspection.mjs";
 import { isTrustedInspectionEntry } from "./trusted-cli-identity.mjs";
 import { inspectTrustedCli } from "./trusted-cli-inspection.mjs";
 import { isTrustedSystemQuery } from "./network-inspection.mjs";
@@ -159,7 +160,17 @@ try {
     if (agent === "codex" && prepared?.active_task === null
       && ["Bash", "exec_command"].includes(event.tool_name) && explorationArgs(exploration)) {
       const reject = reason => { throw new Error(`JEV_EXPLORE_PRECONDITION：${reason}；未执行 Jev，不应通过创建无关任务重试。`); };
-      if (event.session_id !== sessionId || typeof event.turn_id !== "string") reject("缺少有效宿主 Session/Turn 身份");
+      if (event.session_id !== sessionId) reject("缺少有效宿主 Session/Turn 身份");
+      if (typeof event.turn_id !== "string") {
+        if (hasCustomExecutionShell(event)) reject("不支持自定义 shell");
+        if (!isKnownOrdinarySession({ allowSessionStartWorkspace: true }) && !isKnownAntigravitySession()) reject("登记身份或工作目录与宿主会话元数据不匹配");
+        if (!isFastPathWorkdirWithinWorkspace(event)) reject("显式执行目录不在宿主工作区内");
+        if (agyExplorationAllowed(exploration, sessionId)) {
+          console.log("TaskCenter Jev 免任务探索通道放行");
+          process.exit(0);
+        }
+        reject("命令格式、安装身份、环境或宿主会话校验失败");
+      }
       if (hasCustomExecutionShell(event)) reject("不支持自定义 shell");
       if (!isKnownOrdinarySession({ allowSessionStartWorkspace: true })) reject("登记身份或工作目录与宿主会话元数据不匹配");
       if (!isFastPathWorkdirWithinWorkspace(event)) reject("显式执行目录不在宿主工作区内");
@@ -171,6 +182,19 @@ try {
         process.exit(0);
       }
       reject("命令格式、安装身份、环境或轮次 ID 校验失败");
+    }
+    if (agent === "codex" && prepared?.active_task === null
+      && ["Bash", "exec_command"].includes(event.tool_name) && rerankExplorationArgs(exploration)) {
+      const reject = reason => { throw new Error(`JEV_RERANK_EXPLORE_PRECONDITION：${reason}；未执行 jev-rerank。`); };
+      if (event.session_id !== sessionId) reject("缺少有效宿主 Session 身份");
+      if (hasCustomExecutionShell(event)) reject("不支持自定义 shell");
+      if (!isKnownOrdinarySession({ allowSessionStartWorkspace: true }) && !isKnownAntigravitySession()) reject("登记身份或工作目录与宿主会话元数据不匹配");
+      if (!isFastPathWorkdirWithinWorkspace(event)) reject("显式执行目录不在宿主工作区内");
+      if (rerankExplorationAllowed(exploration)) {
+        console.log("TaskCenter Jev 重排免任务通道放行");
+        process.exit(0);
+      }
+      reject("命令格式、安装身份、环境或载荷校验失败");
     }
     if (await isL0ReadOnlyInspection(event)) {
       await recordL0Audit();
@@ -788,6 +812,14 @@ function isKnownOrdinarySession({ allowSessionStartWorkspace = false } = {}) {
         // Only the fixed Jev explorer may use this independently verified host identity.
         || allowSessionStartWorkspace && readSessionMetadata(sessionId)?.cwd === workspace)
       && !entry.scheduledReadonly);
+  } catch { return false; }
+}
+
+function isKnownAntigravitySession() {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) return false;
+  try {
+    const stat = lstatSync(join(homedir(), ".gemini/antigravity/brain", sessionId));
+    return stat.isDirectory() && !stat.isSymbolicLink();
   } catch { return false; }
 }
 

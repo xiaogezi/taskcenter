@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 新增 Antigravity 单参数 Jev explore 与 jev-rerank `--json` 的免活跃任务只读通道，绑定真实宿主会话、审核 SHA-256 和严格载荷校验；保留 Codex 原命令改写及其他执行门禁。
+
 - macOS 菜单栏应用 LocalApp 迁到独立仓库。TaskCenter 保留原桌面入口和供 LocalApp 使用的只读结构化状态命令。
 
 - 受控部署裁剪生产依赖时保留已构建版本的锁文件，避免 npm 重排字段导致产物指纹失配。Git 忽略控制面原子写入账本时使用的运行时临时文件。
