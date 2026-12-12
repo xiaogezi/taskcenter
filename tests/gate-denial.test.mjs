@@ -94,6 +94,13 @@ test("短窗口去重后按任务数、Run 数与单任务连续次数判定批�
   assert.equal(continuous.counts.repeated, GATE_DENIAL_CONSECUTIVE);
   assert.match(continuous.reason, /重复异常/);
   assert.match(continuous.recovery, /停止对同一路径的重复重试/);
+  const repeatedL0 = Array.from({ length: GATE_DENIAL_CONSECUTIVE }, (_, index) => ({
+    at: iso(-(GATE_DENIAL_CONSECUTIVE - 1 - index) * 120_000), category: "no_active_task", session_id: "sess-l0", task_id: "", run_id: "",
+  }));
+  const l0Assessment = evaluateGateDenials(repeatedL0, { now: NOW });
+  assert.equal(l0Assessment.level, "repeated");
+  assert.match(l0Assessment.recovery, /停止重复尝试/);
+  assert.doesNotMatch(l0Assessment.recovery, /Agent 应自行恢复任务准备/);
   assert.equal(classifyGateDenial({ failure_kind: "task_permission", message: "irrelevant" }), "task_permission");
 });
 

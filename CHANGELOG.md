@@ -4,6 +4,7 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- MCP 任务查询新增任务字段白名单投影，治理指标支持摘要与分组过滤；续读按完整 JSON UTF-8 响应预算生成，保留 Unicode 边界和重复游标幂等性。同轮同类拒绝精简提示，保留语法与参数诊断和恢复指引，支持同工作区根目录与分支联合只读查询，保持 `scheduled_readonly` 单独校验。
 - 修复已登记普通会话无活跃任务时误拦 `date -u` 和 `rtk proxy date -u` 的问题。仅允许独立查询，定时巡检权限保持不变。
 
 - 细分任务接续、补证与冲突提示，普通本地只读入口支持 `git rev-parse --show-toplevel HEAD`。拒绝日志和查询新增白名单细因，旧记录保留未知。治理统计区分账本事件、工具调用、活跃时间和自然耗时，统一分组窗口与返工、归属覆盖口径。

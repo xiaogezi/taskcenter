@@ -992,8 +992,10 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
     index += 2;
   }
   const gitArgs = args.slice(index);
-  if (isGitObjectInspection(gitArgs) || (!remote && gitArgs.length === 3
-    && gitArgs[0] === "rev-parse" && gitArgs[1] === "--show-toplevel" && gitArgs[2] === "HEAD")) {
+  const repoIdentityQuery = !remote && gitArgs[0] === "rev-parse"
+    && (gitArgs.length === 3 && gitArgs[1] === "--show-toplevel" && gitArgs[2] === "HEAD"
+      || gitArgs.length === 4 && gitArgs[1] === "--show-toplevel" && gitArgs[2] === "--abbrev-ref" && gitArgs[3] === "HEAD");
+  if (isGitObjectInspection(gitArgs) || repoIdentityQuery) {
     const base = canonicalExistingPath(resolveInputPath(gitCwd));
     const root = canonicalExistingPath(workspace);
     return Boolean(base && root && isWithinPath(base, root));
@@ -1129,12 +1131,31 @@ async function reportGateDenial(error) {
       source: "hook",
       message: error.reason_code ? "TASKCENTER_NO_ACTIVE_TASK 无活跃任务" : String(error.message || "").slice(0, 500),
       reason_code: error.reason_code,
+      turn_key: error.reason_code && typeof event.turn_id === "string" && event.turn_id
+        ? createHash("sha256").update(event.turn_id).digest("hex").slice(0, 24) : undefined,
       session_id: sessionId,
       task_id: preparedTask?.active_task?.id || "",
       run_id: "",
       failure_kind: "",
     }, { report: true });
-    if (result?.assessment) console.error(formatGateDenialAssessment(result.assessment));
+    if (result?.assessment) {
+      const assessment = result.assessment;
+      const hint = {
+        L0_COMMAND_FORM_UNSUPPORTED: "若为只读，拆开复合命令，重写为一条可验证的只读命令。",
+        L0_COMMAND_NOT_RECOGNIZED: "若为纯查询，请改用受支持的命令入口和参数。只读操作先拆开复合命令，不为查询建任务。",
+      }[error.reason_code];
+      if (hint && assessment.category === "no_active_task") {
+        const escalation = {
+          batch: "先修复共性根因，不要并发重试。",
+          repeated: "停止重复尝试，核实原任务归属。",
+        }[assessment.level] || "";
+        const guidance = assessment.repeated_in_turn
+          ? "同轮同类拒绝，按上次指引核对只读命令或任务绑定，不要原样重试。"
+          : hint + " 执行操作先核对 Session 与工作区归属，冲突或离线停写。同一交付用 taskcenter_task_resume，缺任务用 taskcenter_task_begin 登记当前已授权交付。核实 accepted、task_id 和归属后按授权重试原操作并继续，不要要求用户手动建任务。";
+        assessment.recovery = escalation + guidance;
+      }
+      console.error(formatGateDenialAssessment(assessment));
+    }
     else if (error.message.includes("TASKCENTER_NO_ACTIVE_TASK")) console.error(NO_ACTIVE_TASK_RECOVERY);
   } catch (reportError) {
     console.error(`TaskCenter Hook 警告：拒绝记录失败，门禁结果不变（${reportError.message}）`);
@@ -1412,10 +1433,11 @@ function noActiveTaskError() {
     L0_TOOL_NOT_READ_ONLY: "该工具没有声明为只读，沿用正式任务门禁。",
     L0_WORKDIR_NOT_VERIFIED: "无法确认实际执行目录在当前工作区内。",
     L0_CUSTOM_SHELL: "指定了自定义 shell，无法按默认宿主规则确认只读。",
-    L0_COMMAND_FORM_UNSUPPORTED: "命令形式不在可验证的只读范围内。",
-    L0_COMMAND_NOT_RECOGNIZED: "未能确认命令入口、参数或其行为是只读。纯查询不要为此创建无关任务。",
+    L0_COMMAND_FORM_UNSUPPORTED: "命令形式无法安全解析为受支持的只读调用。",
+    L0_COMMAND_NOT_RECOGNIZED: "命令入口或参数未通过确定性只读检查。",
   }[issue] || "未获得该会话的免任务读取资格。";
-  const error = new Error(`当前 Session 无活跃任务（TASKCENTER_NO_ACTIVE_TASK）。真实 Hook 身份：${JSON.stringify({ session_id: sessionId, workspace })}。\n该操作不满足 L0 确定性只读规则。${issue ? `[${issue}] ` : ""}${explanation}`);
+  const detail = `该操作不满足 L0 确定性只读规则。${issue ? `[${issue}] ` : ""}${explanation}`;
+  const error = new Error(`当前 Session 无活跃任务（TASKCENTER_NO_ACTIVE_TASK）。真实 Hook 身份：${JSON.stringify({ session_id: sessionId, workspace })}。\n${detail}`);
   error.reason_code = issue || "L0_NOT_ELIGIBLE";
   return error;
 }

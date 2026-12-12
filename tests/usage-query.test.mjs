@@ -22,10 +22,19 @@ test("默认响应和每一页不超过 4KB，多字节/转义内容可无损重
   const payload = { rows: Array.from({ length: 50 }, (_, i) => ({ id: i, value: "中文😀\n\"".repeat(50) })) };
   let page = boundedResponse(payload);
   assert.equal(page.truncated, true);
+  const snapshotId = page.continuation_cursor.split(":")[0];
+  const emojiOffset = JSON.stringify(payload).indexOf("😀");
+  const forged = boundedResponse(null, { cursor: `${snapshotId}:${emojiOffset + 1}` });
+  assert.equal(forged.error, "CURSOR_EXPIRED", "a cursor cannot resume inside a surrogate pair");
   let encoded = "";
   while (page.continuation_cursor) {
     assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 4096);
-    page = boundedResponse(null, { cursor: page.continuation_cursor });
+    const cursor = page.continuation_cursor;
+    const continued = boundedResponse(null, { cursor });
+    assert.deepEqual(boundedResponse(null, { cursor }), continued, "repeated offsets must return the same fragment");
+    assert.ok(Buffer.byteLength(JSON.stringify(continued)) <= 4096);
+    assert.ok(!/[\uD800-\uDBFF]$/.test(continued.fragment), "a page must not split a surrogate pair");
+    page = continued;
     encoded += page.fragment;
   }
   assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 4096);

@@ -11,6 +11,7 @@
 - 从目标 Session JSONL 增量读取 `token_count`，相同累计用量通知去重；不把一次工具调用算作一次模型请求。第二次 `compacted/context_compacted` 后返回 `new_session_recommended`。缺失 Session 文件时返回 `source=unavailable` 和空计数，不将未知伪装为零。
 - 请求到限和两次压缩仅预警并建议在可恢复检查点交接，保留 `recommendation_reasons`；不会单独阻断实现、查询、验证、提交、任务更新或接续。兼容字段 `handoff_required`、`new_session_required` 恒为 false，允许操作不随预算收缩。归属、workspace、写入范围、验证和独立审查门禁继续生效。
 - 新 Hook 遇到旧服务的 prepare 404 时回退原门禁，不要求停机升级。新预算必须随已验证服务部署后才生效。
+- L0 对“语法无法安全解析”和“命令入口或参数未识别”保留不同拒绝原因；首次提示分别说明纯查询和实际操作如何恢复。仅当有同轮标识且同一 Session 上次拒绝的任务和原因一致时精简提示，批量或升级告警仍按原级别处理。只记轮次哈希前缀，不记录命令或轮次正文。本地 `git rev-parse --show-toplevel --abbrev-ref HEAD` 与 `git rev-parse --show-toplevel HEAD` 均要求在当前工作区内，混合写命令、自定义 shell 和跨工作区调用不能凭这两种形式取得只读资格；`scheduled_readonly` 仍单独校验绑定范围。
 
 ## 精简协议
 
@@ -19,6 +20,10 @@
 `taskcenter_task_begin(...)` 一次完成 Session 登记和 v2 任务创建；默认摘要只返回状态、`task_id`、下一步和 `context_ref`。同一 Session 在任一时刻只允许一个活跃正式任务，关闭或取消后可直接开始下一任务。
 
 `taskcenter_task_resume(session_id, task_id, expected_session_id)` 将同一目标恢复到已登记且 workspace 相同的新 Session，保留 task ID、合同、证据和 Session 历史。目标 Session 已有活跃任务时拒绝。关闭后可补充、修复、验证原任务，但不能替换其目标；重新打开后仍保留此约束。
+
+`taskcenter_task_query` 保持旧 `full`/`summary` 默认和 `limit`/`offset` 分页，可选 `fields` 从固定任务字段白名单投影每条记录。投影仍保留 task/session/workspace 身份、scope 与 workspace policy、状态、当前步骤、阻塞、下一步、Completion Readiness 和交接/恢复标记；旧记录未存 `scope` 或 `workspacePolicy` 时返回 `null`。分页计数、后续页标记和错误回执保留在响应顶层。省略 `fields` 时响应形状不变。与 `view=summary` 合用时，选填字段只取摘要内项目，必需的身份、权限及恢复信息从原记录保留。完整证据请用 `view=full` 显式选择。
+
+`taskcenter_governance_metrics` 省略参数时保持完整结果；`view=summary` 移除审查任务详情、长尾任务和重复的分组 cohort 明细，保留汇总。`fields` 选择顶层指标，`schemaVersion` 与 `snapshotStatus` 始终保留；`group_by` 可选 `workflow_profile`、`task_class` 或 `model`，`group_key` 按组名精确筛选。
 
 `taskcenter_usage_report` 支持以下参数：
 
@@ -36,7 +41,7 @@
 
 `windows.*` 还返回后台派生的 `contextOccupancy`、`responseGapProxy` 与 `toolSignals`。上下文占比为本轮输入 Token 除以宿主报告的模型窗口，缺窗口或缺有效输入时只计入覆盖率分母；它不是精确剩余容量，可使用已有索引中的历史用量事件。响应耗时是用户消息或工具回执到首个 Assistant 事件的间隔，包含宿主调度，`exactModelRtt=false`；同时间戳配对不具备可测时长，由 `sameTimestampPairsExcluded` 计数且不进入分布，超过 30 分钟或缺少可配对事件也不计入样本。工具信号只覆盖带调用 ID 的 Codex `custom_tool_call`，`receiptsObserved` 仅表示收到回执，不能证明成功或效果正确；`duplicateCallIds` 仅是重复身份，不是重复工作。响应和工具字段仅从部署后的增量会话事件开始积累，不回填历史，也不保存命令、提示或结果正文。
 
-默认 MCP 文本响应上限为 4096 UTF-8 字节，超限返回摘要与 `continuation_cursor`。`taskcenter_response_continue` 读取其他响应或 prepare 合同的游标，usage_report 的游标也可传回 usage_report。分页为 `json_text_fragment`，按 offset 拼接后解析 JSON；不会自动续读。游标绑定五分钟的固定快照，过期或服务重启后重新发起原筛选查询。机器可读 handoff 上限为 2048 字节，大字段保留 task 引用。
+普通 MCP 文本响应和每个 `json_text_fragment` 续读页按完整 JSON 序列化后的 4096 UTF-8 字节预算生成。兼容旧行为，任务查询只选 `view=summary` 且未传 `fields` 时沿用 128 KiB 限额。按 offset 拼接完整片段后再解析 JSON；不会自动续读。游标绑定五分钟固定快照，同一偏移可幂等重复读取，片段不会切开 Unicode 代理对；过期或服务重启后重新发起原筛选查询。机器可读 handoff 上限为 2048 字节，大字段保留 task 引用。
 
 `task_close` 的可选 `continuation` 是调用方对后续工作的显式判断，不用预算计数代替上下文大小或剩余轮次。成功响应（含默认摘要）返回 `session_lifecycle`：`context_large=true` 且 `expected_more_rounds=true` → `recommend_compact`；其余或未提供 → `continue`。独立新目标不再触发换 Session。这些都是建议，不触发压缩或改变完成就绪度。
 

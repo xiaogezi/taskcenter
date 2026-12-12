@@ -514,7 +514,10 @@ const objectInspectionCommands = [
 ];
 const unsafeObjectCommands = [
   "git rev-parse --show-toplevel HEAD && touch sentinel",
+  "git rev-parse --show-toplevel --abbrev-ref HEAD && touch sentinel",
   "git rev-parse --show-toplevel HEAD --git-dir",
+  "git rev-parse --show-toplevel --abbrev-ref HEAD --git-dir",
+  "git rev-parse --abbrev-ref HEAD --show-toplevel",
   "git show-ref --exclude-existing",
   "git rev-parse --git-dir",
   "git rev-parse --verify --output-object-format=sha256 refs/heads/dev",
@@ -541,12 +544,20 @@ test("L0 无任务可从 dev 固定 SHA 读取 Git 对象，写入与跨工作�
   const check = (cmd, workdir = rootPath) => runHook("pre-tool-use", "codex", {
     session_id, cwd: rootPath, tool_name: "exec_command", tool_input: { cmd, workdir },
   });
-  for (const cmd of [...objectInspectionCommands, "git rev-parse --show-toplevel HEAD", "rtk git rev-parse --show-toplevel HEAD"]) {
+  for (const cmd of [...objectInspectionCommands, "git rev-parse --show-toplevel HEAD", "rtk git rev-parse --show-toplevel HEAD",
+    "git rev-parse --show-toplevel --abbrev-ref HEAD", "rtk git rev-parse --show-toplevel --abbrev-ref HEAD"]) {
     const result = await check(cmd);
     assertInstalledL0(result, cmd, rootPath);
   }
+  const customShell = await runHook("pre-tool-use", "codex", {
+    session_id, cwd: rootPath, tool_name: "exec_command",
+    tool_input: { cmd: "git rev-parse --show-toplevel --abbrev-ref HEAD", workdir: rootPath, shell: "/bin/sh" },
+  });
+  assert.equal(customShell.code, 2);
+  assert.match(customShell.stderr, /L0_CUSTOM_SHELL/);
   for (const cmd of unsafeObjectCommands) assert.equal((await check(cmd)).code, 2, cmd);
   assert.equal((await check(objectInspectionCommands[0], tempDir)).code, 2);
+  assert.equal((await check("git rev-parse --show-toplevel --abbrev-ref HEAD", tempDir)).code, 2, "cross-workspace repo inspection stays denied");
   const memory = await runHook("pre-tool-use", "codex", {
     session_id, cwd: rootPath, tool_name: "apply_patch",
     tool_input: { command: "*** Begin Patch\n*** Add File: /tmp/automation/memory.md\n+baseline\n*** End Patch" },
@@ -697,13 +708,31 @@ test("自动化 memory 仅允许宿主绑定的单文件补丁，失败不推进
 test("Hook 拒绝即时记录安全分类并给出可执行恢复步骤", async () => {
   const session_id = "lookup-denial-guidance";
   await runHook("session-start", "codex", { session_id, cwd: "/work" });
-  const denied = await runHook("pre-tool-use", "codex", { session_id, cwd: "/work", tool_name: "Bash", tool_input: { command: "which kimi && touch secret-sentinel" } });
-  assert.equal(denied.code, 2);
+  const deny = (turn_id, command = "which kimi && touch secret-sentinel") => runHook("pre-tool-use", "codex", {
+    session_id, turn_id, cwd: "/work", tool_name: "Bash", tool_input: { command },
+  });
+  const denied = await deny("hook-turn-one");
+  const repeated = await deny("hook-turn-one");
+  const unsupportedForm = await deny("hook-turn-one", "which kimi; (touch secret-sentinel)");
+  const nextTurn = await deny("hook-turn-two");
   assert.match(denied.stderr, /只读.*拆开复合命令/);
+  assert.match(repeated.stderr, /同轮同类拒绝/);
+  assert.ok(Buffer.byteLength(repeated.stderr) < Buffer.byteLength(denied.stderr));
+  assert.match(nextTurn.stderr, /taskcenter_task_begin/);
+  assert.doesNotMatch(unsupportedForm.stderr + nextTurn.stderr, /同轮同类拒绝/);
+  assert.equal(denied.code, 2);
+  assert.equal(repeated.code, 2);
+  assert.equal(unsupportedForm.code, 2);
+  assert.match(denied.stderr, /L0_COMMAND_NOT_RECOGNIZED/);
+  assert.match(denied.stderr, /若为纯查询，请改用受支持的命令入口和参数/);
+  assert.doesNotMatch(repeated.stderr, /Agent 应自行恢复任务准备/);
+  assert.ok(Buffer.byteLength(repeated.stderr) < 1_500, "a repeated L0 syntax denial should not repeat the full recovery procedure");
+  assert.match(unsupportedForm.stderr, /L0_COMMAND_FORM_UNSUPPORTED.*命令形式无法安全解析/);
+  assert.match(unsupportedForm.stderr, /重写为一条可验证的只读命令/);
   assert.match(denied.stderr, /验证：.*L0/);
   const records = (await readFile(paths.TASKCENTER_GATE_DENIALS_PATH, "utf8")).trim().split("\n").map(JSON.parse);
   assert.ok(records.some((record) => record.session_id === session_id && record.category === "no_active_task"));
-  assert.doesNotMatch(JSON.stringify(records), /secret-sentinel/);
+  assert.doesNotMatch(JSON.stringify(records), /secret-sentinel|hook-turn-one|hook-turn-two/);
 });
 
 test("L0 UTC 仅允许独立的 date -u 和可信代理", async () => {
@@ -1427,10 +1456,14 @@ test("scheduled_readonly 仅绕过 active task 并限制为 inStory 精确只读
     { tool_name: "exec_command", tool_input: { cmd: "/usr/sbin/scutil --proxy" } },
     { tool_name: "exec_command", tool_input: { cmd: "pwd", shell: "/tmp/custom-shell" } },
     { tool_name: "exec_command", tool_input: { cmd: "git ls-files", shell: "/bin/sh" } },
+    { tool_name: "exec_command", tool_input: { cmd: "git rev-parse --show-toplevel --abbrev-ref HEAD", shell: "/bin/sh" } },
     { tool_name: "Bash", tool_input: { command: "pwd", shell: "/tmp/custom-shell" } },
     { tool_name: "exec_command", tool_input: { cmd: "pwd", shell: null } },
     { tool_name: "exec_command", tool_input: { cmd: "git rev-parse --show-toplevel HEAD" } },
+    { tool_name: "exec_command", tool_input: { cmd: "git rev-parse --show-toplevel --abbrev-ref HEAD" } },
     ...unsafeObjectCommands.map(cmd => ({ tool_name: "exec_command", tool_input: { cmd } })),
+    { tool_name: "exec_command", tool_input: { cmd: "git rev-parse --show-toplevel --abbrev-ref HEAD" } },
+    { tool_name: "exec_command", tool_input: { cmd: "rtk git rev-parse --show-toplevel --abbrev-ref HEAD" } },
     { tool_name: "exec_command", tool_input: { cmd: "git show-ref --verify refs/heads/dev && git status --short" } },
     { tool_name: "exec_command", tool_input: { cmd: objectInspectionCommands[0], workdir: tempDir } },
     { cwd: "/other", tool_name: "Read", tool_input: { file_path: "/other/private.md" } },

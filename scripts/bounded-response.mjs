@@ -4,6 +4,52 @@ const snapshots = new Map();
 const DEFAULT_RESPONSE_BYTES = 4096;
 const bytes = (value) => Buffer.byteLength(JSON.stringify(value));
 
+function isSurrogatePairBoundary(text, offset) {
+  return offset > 0 && offset < text.length
+    && /[\uD800-\uDBFF]/.test(text[offset - 1])
+    && /[\uDC00-\uDFFF]/.test(text[offset]);
+}
+
+function nextBoundary(text, offset) {
+  return offset + (isSurrogatePairBoundary(text, offset + 1) ? 2 : 1);
+}
+
+function previousBoundary(text, offset) {
+  const previous = offset - 1;
+  return isSurrogatePairBoundary(text, previous) ? previous - 1 : previous;
+}
+
+function continuationPage(entry, id, offset, maxBytes) {
+  const pageAt = end => ({
+    encoding: "json_text_fragment",
+    offset,
+    fragment: entry.text.slice(offset, end),
+    continuation_cursor: end < entry.text.length ? `${id}:${end}` : null,
+  });
+  if (entry.text.length - offset <= maxBytes) {
+    const finalPage = pageAt(entry.text.length);
+    if (bytes(finalPage) <= maxBytes) return finalPage;
+  }
+
+  let low = offset;
+  let high = Math.min(entry.text.length, offset + maxBytes);
+  if (isSurrogatePairBoundary(entry.text, high)) high--;
+  while (low < high) {
+    let end = Math.ceil((low + high) / 2);
+    if (isSurrogatePairBoundary(entry.text, end)) end++;
+    if (end > high) end = high;
+    if (bytes(pageAt(end)) <= maxBytes) low = end;
+    else high = previousBoundary(entry.text, end);
+  }
+  if (low === offset) {
+    const end = nextBoundary(entry.text, offset);
+    const firstPage = pageAt(end);
+    if (bytes(firstPage) > maxBytes) return { error: "RESPONSE_LIMIT_TOO_SMALL" };
+    return firstPage;
+  }
+  return pageAt(low);
+}
+
 // Bounded, expiring snapshots keep cursors stable when the underlying data changes.
 export function boundedResponse(payload, { cursor, summary, maxBytes = DEFAULT_RESPONSE_BYTES } = {}) {
   const now = Date.now();
@@ -12,10 +58,8 @@ export function boundedResponse(payload, { cursor, summary, maxBytes = DEFAULT_R
     const [id, rawOffset] = String(cursor).split(":");
     const entry = snapshots.get(id);
     const offset = Number(rawOffset);
-    if (!entry || !Number.isSafeInteger(offset) || offset < 0 || offset >= entry.text.length) return { error: "CURSOR_EXPIRED", next_action: "repeat_original_query" };
-    let end = Math.min(entry.text.length, offset + 512);
-    if (end < entry.text.length && /[\uD800-\uDBFF]/.test(entry.text[end - 1])) end--;
-    return { encoding: "json_text_fragment", offset, fragment: entry.text.slice(offset, end), continuation_cursor: end < entry.text.length ? `${id}:${end}` : null };
+    if (!entry || !Number.isSafeInteger(offset) || offset < 0 || offset >= entry.text.length || isSurrogatePairBoundary(entry.text, offset)) return { error: "CURSOR_EXPIRED", next_action: "repeat_original_query" };
+    return continuationPage(entry, id, offset, maxBytes);
   }
   if (bytes(payload) <= maxBytes) return payload;
   const id = randomUUID();

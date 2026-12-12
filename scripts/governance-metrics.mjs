@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 // ── 门禁重复拒绝即时检测 ──────────────────────────────────────────────
@@ -209,7 +209,9 @@ export function evaluateGateDenials(events, options = {}) {
   } else if (level === "repeated") {
     const unitLabel = taskIds.includes(repeatedUnit) ? "任务" : "Session";
     reason = `重复异常：同一${unitLabel}在 1 小时内同类拒绝去重后已达 ${repeated} 次。${base.reason}`;
-    recovery = `停止对同一路径的重复重试，先完成恢复步骤并验证通过后再执行。${base.recovery}`;
+    recovery = category === "no_active_task"
+      ? "停止重复尝试；若为查询，改成一条已支持的只读命令；若为任务操作，先核对原任务归属，再按下方验证。"
+      : `停止对同一路径的重复重试，先完成恢复步骤并验证通过后再执行。${base.recovery}`;
   }
   return {
     level,
@@ -254,6 +256,9 @@ export function recordGateDenial(path, input, now = Date.now()) {
     run_id: sanitizeGateDenialId(input?.run_id),
     failure_kind: sanitizeGateDenialFailureKind(input?.failure_kind),
   };
+  if (record.category === "no_active_task" && record.session_id && typeof input?.turn_key === "string" && /^[a-f0-9]{24}$/.test(input.turn_key)) {
+    record.turn_key = input.turn_key;
+  }
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
   let events = readGateDenials(path);
@@ -262,6 +267,12 @@ export function recordGateDenial(path, input, now = Date.now()) {
     writeFileSync(path, `${events.map((item) => JSON.stringify(item)).join("\n")}\n`, { mode: 0o600 });
   }
   const assessment = evaluateGateDenials(events, { now: Number.isFinite(now) ? now : Date.now(), category: record.category });
+  if (record.turn_key) {
+    const previous = events.slice(0, -1).findLast(item => item.session_id === record.session_id);
+    assessment.repeated_in_turn = previous?.turn_key === record.turn_key
+      && previous.category === record.category && previous.reason_code === record.reason_code
+      && previous.task_id === record.task_id;
+  }
   return { record, assessment };
 }
 

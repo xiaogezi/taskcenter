@@ -2773,6 +2773,19 @@ test("MCP task_query 精准查询、view 摘要、session 交集与失败可区�
   const explicitFull = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { task_id: "q1-task", view: "full" } })));
   assert.deepEqual(explicitFull.tasks[0].evidence, ["q1-evidence"], "显式 view=full 保留完整字段");
 
+  const projectedResult = await callTool({
+    name: "taskcenter_task_query", arguments: { task_id: "q1-task", fields: ["title", "evidence"] },
+  });
+  assert.notEqual(projectedResult.isError, true, textOf(projectedResult));
+  const projected = JSON.parse(textOf(projectedResult));
+  assert.deepEqual(projected.tasks[0].evidence, ["q1-evidence"]);
+  for (const field of ["id", "sessionId", "workspace", "scope", "workspacePolicy", "status", "currentStep", "nextAction", "blocker", "completionReadiness"])
+    assert.ok(Object.hasOwn(projected.tasks[0], field), `projection must retain ${field}`);
+  assert.equal(projected.tasks[0].tests, undefined, "unselected task fields are omitted");
+  const invalidFields = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { task_id: "q1-task", fields: ["untrustedField"] } })));
+  assert.equal(invalidFields.error, "INVALID_FIELDS");
+  assert.ok(invalidFields.allowed_fields.includes("evidence"), "the whitelist is explicit in the validation response");
+
   const rawSummary = await callTool({ name: "taskcenter_task_query", arguments: { task_id: "q1-task", view: "summary" } });
   assert.equal(JSON.parse(textOf(rawSummary)).truncated, undefined, "典型单任务摘要一次调用可读");
   context.diagnostic(`MCP单任务摘要 UTF-8 bytes: ${Buffer.byteLength(textOf(rawSummary))}`);
@@ -2782,6 +2795,15 @@ test("MCP task_query 精准查询、view 摘要、session 交集与失败可区�
   assert.equal(summary.tasks[0].id, "q1-task");
   assert.equal(summary.tasks[0].status, "done_claimed");
   assert.equal(summary.tasks[0].sessionId, "q1-session");
+  const brief = JSON.parse(textOf(await client.callTool({
+    name: "taskcenter_task_query", arguments: { task_id: "q1-task", view: "summary", fields: ["title", "evidence"] },
+  }))).tasks[0];
+  assert.equal(brief.workspace, "/work");
+  assert.equal(brief.evidence, undefined, "summary still excludes the full evidence");
+  assert.equal(brief.goal, undefined);
+  assert.deepEqual(brief.completionReadiness, precise.tasks[0].completionReadiness);
+  assert.deepEqual(brief.scope, precise.tasks[0].scope ?? null);
+  assert.deepEqual(brief.workspacePolicy, precise.tasks[0].workspacePolicy ?? null);
 
   const intersectMiss = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { task_id: "q1-task", session_id: "q1-noise-0" } })));
   assert.deepEqual(intersectMiss.tasks, [], "session_id 与 task_id 必须求交集");
@@ -2806,6 +2828,17 @@ test("MCP task_query 精准查询、view 摘要、session 交集与失败可区�
       response.end(JSON.stringify({ tasks: [{ id: `page-${page}`, status: "planned" }], total: 2, returned: 1, has_more: page === 0 }));
       return;
     }
+    if (request.url === "/pages/governance-metrics") {
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify({
+        schemaVersion: "taskcenter-governance-metrics-v2", completedTasks: 3,
+        snapshotStatus: { stale: false },
+        groups: { model: [{ key: "gpt-test", tasks: 2 }, { key: "other", tasks: 1 }], workflow_profile: [{ key: "fast", tasks: 3 }], task_class: [] },
+        reviews: { rounds: { full: 2 }, taskSummaries: [{ taskId: "private-detail" }], longTailTasks: [{ taskId: "private-tail" }] },
+        comparisons: { windows: [{ id: "24h" }], cohorts: { model: [{ key: "private-cohort" }] } },
+      }));
+      return;
+    }
     if (request.url?.includes("bad-json")) {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end("not-json");
@@ -2827,10 +2860,30 @@ test("MCP task_query 精准查询、view 摘要、session 交集与失败可区�
   assert.equal(pages.has_more, true);
   await pageClient.callTool({ name: "taskcenter_task_query", arguments: { limit: 1, offset: 1, status: "planned", include_archived: true } });
   assert.match(seen.at(-1), /offset=1/); assert.match(seen.at(-1), /status=planned/); assert.match(seen.at(-1), /include_archived=true/);
+  const governanceSummary = JSON.parse(textOf(await pageClient.callTool({ name: "taskcenter_governance_metrics", arguments: { view: "summary" } })));
+  assert.equal(governanceSummary.reviews.rounds.full, 2);
+  assert.equal(governanceSummary.reviews.taskSummaries, undefined);
+  assert.equal(governanceSummary.comparisons.cohorts, undefined);
+  const governanceFilter = JSON.parse(textOf(await pageClient.callTool({
+    name: "taskcenter_governance_metrics",
+    arguments: { fields: ["groups"], group_by: "model", group_key: "gpt-test" },
+  })));
+  assert.equal(governanceFilter.schemaVersion, "taskcenter-governance-metrics-v2");
+  assert.deepEqual(governanceFilter.snapshotStatus, { stale: false });
+  assert.deepEqual(governanceFilter.groups, { model: [{ key: "gpt-test", tasks: 2 }] });
+  assert.equal(governanceFilter.completedTasks, undefined);
+  assert.match(seen.at(-1), /\/governance-metrics$/);
   const first = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { view: "summary", limit: 5 } })));
   assert.equal(first.returned, 5); assert.equal(first.total, 21); assert.equal(first.has_more, true);
   const tail = JSON.parse(textOf(await client.callTool({ name: "taskcenter_task_query", arguments: { view: "summary", limit: 5, offset: 20 } })));
   assert.equal(tail.returned, 1); assert.equal(tail.has_more, false);
+  const projectedPage = JSON.parse(textOf(await client.callTool({
+    name: "taskcenter_task_query", arguments: { view: "summary", fields: ["title"], limit: 5 },
+  })));
+  assert.equal(projectedPage.total, 21);
+  assert.equal(projectedPage.returned, 5);
+  assert.equal(projectedPage.has_more, true);
+  assert.ok(projectedPage.tasks.every(task => Object.hasOwn(task, "title") && Object.hasOwn(task, "sessionId")));
   const archived = await fetch(`${base}/task-events`, { method: "POST", headers: taskHeaders(), body: JSON.stringify({
     type: "task.report", task_id: "q1-task", session_id: "q1-session", event_id: "q1-archive", archived_at: new Date().toISOString(),
   }) });

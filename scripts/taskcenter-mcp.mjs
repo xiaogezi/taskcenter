@@ -27,6 +27,30 @@ const operationalResponseMode = z.enum(TASK_ENUMS.responseModes).default("full")
 const responseMode = z.enum(TASK_ENUMS.responseModes).default("summary");
 const actorIdentity = z.object({ type: z.enum(TASK_ENUMS.actorTypes), id: z.string().min(1).max(200), display_name: z.string().max(200).optional(), provider: z.string().max(200).optional(), session_id: z.string().max(200).optional() }).strict();
 const subjectReference = z.object({ type: z.enum(TASK_ENUMS.subjectTypes), value: z.string().max(500).optional(), repository: z.string().max(300).optional(), branch: z.string().max(300).optional(), observed_at: z.string().datetime({ offset: true }) }).strict();
+const taskQueryFields = [
+  "id", "sessionId", "sessionHistory", "workspace", "scope", "workspacePolicy", "status", "contractVersion", "contractRevision", "contractFingerprint",
+  "title", "goal", "priority", "workflowProfile", "reviewPolicy", "executionEnvironment", "currentStep", "nextAction", "blocker",
+  "createdAt", "updatedAt", "firstStartedAt", "actualAt", "dueAt", "archivedAt", "sessionReleased", "sessionReleaseReason",
+  "currentSubject", "currentRevision", "completionReadiness", "completionReasons", "verificationStatus", "reviewStatus", "acceptanceStatus",
+  "acceptanceCriteria", "verificationPlan", "changedFiles", "tests", "evidence", "assumptions", "risks", "tradeoffs", "openQuestions",
+  "requirementResults", "verificationClaims", "reviewAttestations", "diagnosticObservations", "acceptanceRecords", "subjectHistory", "phaseEvents",
+  "responsibilityQueue", "actionReasons", "viewBuckets", "projectId", "project", "agent", "provider", "model", "tokenUsage",
+  "estimateHistory", "agent_guidance", "handoff", "handoffRequired", "handoffRecommended", "newSessionRequired", "newSessionRecommended",
+  "recommendationReasons", "taskClass", "source", "sessionDetachedAt", "previousTaskId",
+];
+const taskQueryRequiredFields = [
+  "id", "sessionId", "workspace", "scope", "workspacePolicy", "status", "contractVersion", "contractRevision", "contractFingerprint",
+  "currentStep", "nextAction", "blocker", "currentSubject", "completionReadiness", "completionReasons", "archivedAt", "sessionReleased",
+  "sessionReleaseReason", "handoff", "handoffRequired", "handoffRecommended", "newSessionRequired", "newSessionRecommended", "recommendationReasons",
+];
+const taskQueryFieldSet = new Set(taskQueryFields);
+const governanceMetricFields = [
+  "schemaVersion", "completedTasks", "creditsPerCompletedTask", "creditsEstimation", "modelContinuationsPerTask", "inputTokens",
+  "ledgerEvents", "touchedTasks", "ledgerEventsPerTask", "recordedToolCalls", "taskCenterCallsPerTask", "reworkSignalTasks", "reworkRate",
+  "durationMs", "elapsedMs", "attributionCoverage", "diagnostics", "reviews", "groups", "comparisons", "snapshotStatus",
+];
+const governanceMetricFieldSet = new Set(governanceMetricFields);
+const governanceGroupDimensions = ["workflow_profile", "task_class", "model"];
 const acceptanceCriterion = z.union([z.string().min(1).max(500), z.object({ id: z.string().min(1).max(120), description: z.string().min(1).max(500), required: z.boolean() }).strict()]);
 const verificationRequirement = z.object({
   id: z.string().min(1).max(120),
@@ -331,11 +355,12 @@ toolRegistry.register("taskcenter_task_acceptance_report", {
 
 toolRegistry.register("taskcenter_task_query", {
   title: "查询 TaskCenter 任务",
-  description: "分页查询任务。",
+  description: "分页查询任务；fields 按任务字段白名单投影，并保留身份、工作区授权、状态和恢复线索。省略 fields 保持原 full/summary 行为。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(),
     task_id: z.string().max(200).optional(),
     view: z.enum(TASK_ENUMS.responseModes).optional(),
+    fields: z.array(z.string().min(1).max(80)).min(1).max(taskQueryFields.length).optional(),
     status: z.string().min(1).max(100).optional(),
     include_archived: z.boolean().optional(),
     limit: z.number().int().min(1).max(200).optional(),
@@ -343,15 +368,19 @@ toolRegistry.register("taskcenter_task_query", {
   }).strict(),
 }, async (input) => {
   try {
-    const params = new URLSearchParams(Object.entries({ ...input, limit: input.limit ?? 50, offset: input.offset ?? 0,
+    const { fields, ...filters } = input;
+    if (fields?.some(field => !taskQueryFieldSet.has(field))) return result({ error: "INVALID_FIELDS", allowed_fields: taskQueryFields });
+    const params = new URLSearchParams(Object.entries({ ...filters, limit: input.limit ?? 50, offset: input.offset ?? 0,
       include_archived: input.include_archived ?? false }).map(([key, value]) => [key, String(value)]));
     const response = await fetch(`${controlServerUrl}/tasks?${params}`).catch(cause => {
       throw Object.assign(new Error("TaskCenter 控制服务不可用。", { cause }), { code: "TASKCENTER_UNAVAILABLE" });
     });
     const payload = await readJson(response);
     if (!Array.isArray(payload?.tasks)) throw new Error("TaskCenter 任务响应缺少 tasks 数组。");
-    if (input.view === "summary") payload.tasks = summarizeTasks(payload.tasks);
-    return result(payload, input.view === "summary" ? { maxBytes: 128 * 1024 } : undefined);
+    const tasks = payload.tasks;
+    if (input.view === "summary") payload.tasks = summarizeTasks(tasks);
+    if (fields) payload.tasks = projectTaskQueryFields(payload.tasks, fields, tasks);
+    return result(payload, input.view === "summary" && !fields ? { maxBytes: 128 * 1024 } : undefined);
   } catch (error) {
     return result({ error: error.code || "TASKCENTER_REQUEST_FAILED", message: error.message });
   }
@@ -477,9 +506,16 @@ toolRegistry.register("taskcenter_session_lifecycle", {
 
 toolRegistry.register("taskcenter_governance_metrics", {
   title: "查询 TaskCenter 治理试点指标",
-  description: "按档位、任务类别和模型汇总用量与流程指标；不用于绩效或门禁。",
-  inputSchema: z.object({}).strict(),
-}, async () => queryEndpoint("/governance-metrics"));
+  description: "读取治理试点指标；支持汇总视图、字段选择及 workflow_profile/task_class/model 分组过滤。不用于绩效或门禁。",
+  inputSchema: z.object({
+    view: z.enum(TASK_ENUMS.responseModes).optional(),
+    fields: z.array(z.string().min(1).max(80)).min(1).max(governanceMetricFields.length).optional(),
+    group_by: z.enum(governanceGroupDimensions).optional(),
+    group_key: z.string().min(1).max(120).optional(),
+  }).strict(),
+}, async (input) => input.fields?.some(field => !governanceMetricFieldSet.has(field))
+  ? result({ error: "INVALID_FIELDS", allowed_fields: governanceMetricFields })
+  : queryEndpoint("/governance-metrics", payload => projectGovernanceMetrics(payload, input)));
 
 toolRegistry.register("taskcenter_session_status", {
   title: "查询 TaskCenter Session 状态",
@@ -687,10 +723,51 @@ function compactResult(payload) {
   return compact;
 }
 
-async function queryEndpoint(path) {
+function projectTaskQueryFields(view, fields, records) {
+  return view.map((task, index) => {
+    const record = records[index];
+    const result = { scope: null, workspacePolicy: null };
+    for (const key of fields) {
+      if (Object.hasOwn(task, key)) result[key] = task[key];
+    }
+    // A compact view must not erase identity, permissions or recovery state.
+    for (const key of taskQueryRequiredFields) {
+      if (Object.hasOwn(record, key)) result[key] = record[key];
+      else if (Object.hasOwn(task, key)) result[key] = task[key];
+    }
+    return result;
+  });
+}
+
+function projectGovernanceMetrics(payload, { view, fields, group_by, group_key }) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || payload.error) return payload;
+  let projected = payload;
+  if (view === "summary") {
+    const reviews = Object.fromEntries(Object.entries(payload.reviews || {}).filter(([key]) => !["taskSummaries", "longTailTasks"].includes(key)));
+    const comparisons = Object.fromEntries(Object.entries(payload.comparisons || {}).filter(([key]) => key !== "cohorts"));
+    projected = {
+      ...projected,
+      ...(payload.reviews ? { reviews } : {}),
+      ...(payload.comparisons ? { comparisons } : {}),
+    };
+  }
+  if (group_by || group_key) {
+    const dimensions = group_by ? [group_by] : Object.keys(projected.groups || {});
+    const groups = Object.fromEntries(dimensions.map(dimension => [dimension,
+      (projected.groups?.[dimension] || []).filter(entry => !group_key || entry?.key === group_key)]));
+    projected = { ...projected, groups };
+  }
+  if (fields) {
+    const selected = new Set(["schemaVersion", "snapshotStatus", ...fields]);
+    projected = Object.fromEntries([...selected].filter(key => Object.hasOwn(projected, key)).map(key => [key, projected[key]]));
+  }
+  return projected;
+}
+
+async function queryEndpoint(path, transform = payload => payload) {
   try {
     const response = await fetch(`${controlServerUrl}${path}`);
-    return result(await readJson(response));
+    return result(transform(await readJson(response)));
   } catch (e) {
     return result({ error: "TASKCENTER_REQUEST_FAILED", message: e.message, ...(e.code ? { code: e.code } : {}), ...(e.statusCode ? { http_status: e.statusCode } : {}), ...(e.requestId ? { request_id: e.requestId } : {}) });
   }
