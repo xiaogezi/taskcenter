@@ -1,6 +1,9 @@
 # TaskCenter（任务中心）
 
-Codex 已收到本轮任务绑定或成功的 begin/resume 回执时，同一交付可沿用绑定。需要的契约或交接内容被截断时，通过已有游标补读。当前 Session 无可见任务时，纯查询直接执行，新交付直接 begin，继续本会话已归档的交付则用原 task_id resume。工具门禁每次读取当前归属、调度档和豁免状态，预算、合同与交接信息留在任务准备入口读取。
+Codex 收到本轮完整绑定或成功的 begin/resume 回执，且真实 Session、工作区、目标和契约版本仍一致时，直接复用。截断时按游标补读，缺失或状态变化时用 `taskcenter_task_prepare` 核对。工具门禁仍逐次核验当前归属、调度档和豁免状态。
+
+- 纯查询沿用只读入口。同一交付补证用原任务，已关闭或归档时核对原 task_id、归属和当前版本再 resume。已释放任务按接续规则校验 expected_event_id，已取消任务不可恢复。
+- 已授权的新目标在没有其他活跃任务时直接 begin。其他目标占用或归属冲突时停写，不接管、不另建绕过。控制面离线时保留只读并报告 `TASKCENTER_UNAVAILABLE`，恢复后先核对未知结果再重试。
 
 `/ai` 保留本地确定性对账、历史治理/维护/Jev 日志展示及人工选择的无工具分析。自动观察、维护派发与接续宿主已移除，不再提供“立即主动处理”或移交入口；历史日志和任务记录继续保留。
 
@@ -210,7 +213,11 @@ Agent 应填写真实时间、已验证 Subject SHA、实际仓库相对覆盖�
 rtk node "/absolute/path/to/taskcenter/scripts/scheduled-report-probe.mjs" --report "/absolute/path/to/inStory/project-context/90-Agent提案/自动化报告/附件-项目研发效能夜间优化探索.md"
 ```
 
-Codex 配置中的 `UserPromptSubmit` Hook 会在非门禁豁免 Session 没有活跃正式任务时，提前向 Agent 注入任务准备指令。已登记的普通 Session 在当前工作区可通过 L0 快速通道运行已核验的确定性只读命令，不等待控制服务或要求活跃任务：`pwd`、`ls`、`cat`、`head`、`tail`、`wc`、`du`、`stat`、`file`、`rg`、`sed -n`、受限 `find`，以及限定的只读 `git` 子命令（可选前缀 `rtk`）。重定向、管道、命令替换、解释器和复合命令均会 fail-closed；提示会要求拆成单条只读命令，或创建任务。快速通道不逐次记录 L0 计数，也不创建任务、验收或 Review，不记录命令历史。未登记、工作区不匹配、注册表不可读或定时巡检 Session 不使用快速通道，继续执行原门禁。
+Codex 配置中的 `UserPromptSubmit` Hook 会在非门禁豁免 Session 没有活跃正式任务时，提前向 Agent 注入任务准备指令。已登记的普通 Session 在当前工作区可通过 L0 快速通道运行已核验的确定性只读命令，不等待控制服务或要求活跃任务：`pwd`、`ls`、`cat`、`head`、`tail`、`wc`、`du`、`stat`、`file`、`rg`、`sed -n`、受限 `find`，以及限定的只读 `git` 子命令（含普通本地工作区内的 `git rev-parse --show-toplevel HEAD`，可选前缀 `rtk`）。重定向、管道、命令替换、解释器和复合命令均会 fail-closed；提示会要求拆成单条只读命令，或创建任务。快速通道不逐次记录 L0 计数，也不创建任务、验收或 Review，不记录命令历史。未登记、工作区不匹配、注册表不可读或定时巡检 Session 不使用快速通道，继续执行原门禁。
+
+拒绝日志保留 `category` 大类和原有去重口径。`GET /gate-denials?limit=20` 返回 `reason_code`，离线 `scripts/gate-denial-report.mjs` 在原时间窗与排除条件下汇总 `reasons`。对 `no_active_task` 只记录固定 L0 细因（工具、目录、自定义 shell、命令形式、命令未识别或免任务资格），不保存命令、工作区路径和错误正文。缺字段的旧记录和未识别值显示 `unknown`，不能据此判定为写操作。
+
+`taskcenter_governance_metrics` 的总计与分组使用同一 24 小时窗口。分组 tasks 为可见任务存量，completed 按完成时间筛选。可见任务的 `ledgerEvents` 包括派生事件，`ledgerEventsPerTask` 分母为有事件的任务数。`recordedToolCalls` 只计已记录的 `tool.call`，无法从账本还原控制面请求次数，`taskCenterCallsPerTask` 为 null。完成任务的 `durationMs` 仅统计正的活跃计时，`elapsedMs` 单列起始至完成的自然耗时。`reworkRate` 是有验收条件失败、验证失败、审查要求修改或拒绝、验收驳回记录的完成任务占比，每任务计一次，仅代表返工信号。接续本身不计入。归属覆盖按事件与输入 Token 分别核对分项总和，分项缺失、不守恒或分母为零时比率为 null。
 
 需要写入时由 Agent 主动登记并创建或复用任务后再调用工具，不应要求用户代为处理。L1 `fast` 默认不要求 verification plan 或 review；L2 `standard` 必须声明 verification plan、默认不要求独立 review；L3 `strict` 必须有 verification plan 和当前 Subject 的独立 review。Subject 更新会使旧验证和 Review 失效。CLI 没有 Agent 的路径可直接调用 Core HTTP/导入证据接口；它不依赖 Hook 或 MCP，恢复服务后再补录 `occurred_at` 与证据即可。`PreToolUse` 仍保留硬阻断作为兜底。只有显式加入“门禁豁免”白名单的精确 Session ID 才会跳过任务要求，不会按项目、目录或标题自动扩大豁免。
 

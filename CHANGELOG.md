@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 细分任务接续、补证与冲突提示，普通本地只读入口支持 `git rev-parse --show-toplevel HEAD`。拒绝日志和查询新增白名单细因，旧记录保留未知。治理统计区分账本事件、工具调用、活跃时间和自然耗时，统一分组窗口与返工、归属覆盖口径。
+
 - 新增 Antigravity 单参数 Jev explore 与 jev-rerank `--json` 的免活跃任务只读通道，绑定真实宿主会话、审核 SHA-256 和严格载荷校验；保留 Codex 原命令改写及其他执行门禁。
 
 - macOS 菜单栏应用 LocalApp 迁到独立仓库。TaskCenter 保留原桌面入口和供 LocalApp 使用的只读结构化状态命令。

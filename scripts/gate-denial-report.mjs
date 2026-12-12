@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Offline, read-only report. Exclusions must be explicit, confirmed fixture IDs;
 // never infer test traffic from ID prefixes or remove the original audit trail.
-import { readGateDenials } from "./governance-metrics.mjs";
+import { gateDenialReason, readGateDenials } from "./governance-metrics.mjs";
 import { statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -11,16 +11,18 @@ export function summarizeGateDenials(events, { since, until, excludeSessions = [
   const excludedIds = new Set(excludeSessions);
   if ([...excludedIds].some(id => typeof id !== "string" || !id.trim())) throw new Error("excluded Session IDs must be non-empty exact values");
   let total = 0, excluded = 0;
-  const categories = {};
+  const categories = {}, reasons = {};
   for (const event of events) {
     const at = Date.parse(event.at);
     if (!Number.isFinite(at) || at < start || at >= end) continue;
     total++;
     if (excludedIds.has(event.session_id)) { excluded++; continue; }
     const category = typeof event.category === "string" ? event.category : "gate_other";
+    const reason = gateDenialReason(event);
+    reasons[reason] = (reasons[reason] || 0) + 1;
     Object.defineProperty(categories, category, { value: (Object.hasOwn(categories, category) ? categories[category] : 0) + 1, enumerable: true, configurable: true });
   }
-  return { since: new Date(start).toISOString(), until: new Date(end).toISOString(), total, excluded, included: total - excluded, categories,
+  return { since: new Date(start).toISOString(), until: new Date(end).toISOString(), total, excluded, included: total - excluded, categories, reasons,
     excluded_session_ids: [...excludedIds], exclusion_basis: "operator-confirmed exact Session IDs; original audit unchanged" };
 }
 

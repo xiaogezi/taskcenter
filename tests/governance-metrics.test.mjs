@@ -11,7 +11,7 @@ test("治理看板按 profile、任务类别和模型输出稳健统计", () => 
   const events = [{ task_id: "a" }, { task_id: "a" }, { task_id: "b" }, { task_id: "c" }];
   const report = buildGovernanceMetrics({
     tasks, events,
-    usageReport: { generatedAt: "2026-08-20T02:00:00Z", overall: { estimatedCredits: 30, creditsEstimation: "complete", modelContinuations: 100, input: { average: 10, p50: 8, p95: 20 } }, windows: { "24h": { id: "24h", durationMs: 86_400_000, totals: { count: 10, usage: { input: 1_000 } }, byTask: [{ id: "unattributed", count: 2, usage: { input: 300 } }] } } },
+    usageReport: { generatedAt: "2026-08-20T02:00:00Z", overall: { estimatedCredits: 30, creditsEstimation: "complete", modelContinuations: 100, input: { average: 10, p50: 8, p95: 20 } }, windows: { "24h": { id: "24h", durationMs: 86_400_000, totals: { count: 10, usage: { input: 1_000 } }, byTask: [{ id: "a", count: 8, usage: { input: 700 } }, { id: "unattributed", count: 2, usage: { input: 300 } }] } } },
   });
   assert.equal(report.completedTasks, 2);
   assert.equal(report.creditsPerCompletedTask, 15);
@@ -83,4 +83,50 @@ test("in-progress 与过夜 Review 不进入完成耗时占比，空样本明确
   assert.equal(report.durationMs.p50, null);
   assert.equal(report.reviews.timeMs.wallToTaskRatio.sampleCount, 0);
   assert.ok(report.reviews.reviewLoopWarnings.some((item) => item.type === "wall_clock_distorted"));
+});
+
+test("窗口内账本事件与工具调用分开，补证不自动计为返工，组内外口径相同", () => {
+  const at = "2026-12-12T08:00:00Z";
+  const task = { status: "verified", createdAt: "2026-12-12T07:00:00Z", actualAt: at, activeDurationMs: 0 };
+  const tasks = [
+    { ...task, id: "a", verificationClaims: [{ status: "failed" }, { status: "passed" }] },
+    { ...task, id: "b", acceptanceRecords: [{ outcome: "rejected" }, { outcome: "accepted" }] },
+    { ...task, id: "c", requirementResults: [{ status: "passed" }] },
+    { ...task, id: "old", actualAt: "2026-12-01T00:00:00Z" },
+  ];
+  const events = [
+    ...["tool.call", "task.close", "acceptance.ready"].map(type => ({ task_id: "a", type, recorded_at: at })),
+    { task_id: "c", type: "task.resume", recorded_at: at },
+    { task_id: "old", type: "tool.call", recorded_at: tasks[3].actualAt },
+    { task_id: "b", type: "tool.call", recorded_at: "2026-12-13T00:00:00Z" },
+    { task_id: "b", type: "tool.call" },
+  ];
+  const report = buildGovernanceMetrics({ tasks, events, usageReport: { generatedAt: at } });
+  assert.equal(report.completedTasks, 3);
+  for (const row of [report, ...Object.values(report.groups).flat()]) {
+    assert.equal(row.ledgerEvents, 4);
+    assert.equal(row.touchedTasks, 2);
+    assert.equal(row.ledgerEventsPerTask, 2);
+    assert.equal(row.recordedToolCalls, 1);
+    assert.equal(row.taskCenterCallsPerTask, null);
+    assert.equal(row.reworkRate, 2 / 3);
+    assert.equal(row.durationMs.p50, null);
+    assert.equal(row.elapsedMs.p50, 3_600_000);
+  }
+});
+
+test("缺失、分项不守恒、零分母与确实未归属分别处理", () => {
+  const empty = buildGovernanceMetrics();
+  assert.equal(empty.reworkRate, null);
+  assert.equal(empty.ledgerEventsPerTask, null);
+  assert.equal(empty.inputTokens.average, null);
+  assert.equal(empty.attributionCoverage.totalEvents, null);
+  const totals = { count: 3, usage: { input: 0 } };
+  const coverage = byTask => buildGovernanceMetrics({ usageReport: { windows: { "24h": { totals, byTask } } } }).attributionCoverage;
+  assert.equal(coverage([]).eventRatio, null);
+  assert.equal(coverage([{ id: "a", count: 2 }]).eventRatio, null);
+  const unknown = coverage([{ id: "unattributed", ...totals }]);
+  assert.equal(unknown.eventRatio, 0);
+  assert.equal(unknown.inputTokenRatio, null);
+  assert.equal(coverage([{ id: "a", ...totals }]).eventRatio, 1);
 });

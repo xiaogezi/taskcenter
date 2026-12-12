@@ -13,6 +13,9 @@ test("historical report excludes only confirmed Session in explicit half-open wi
   const result = summarizeGateDenials(events, options);
   assert.equal(result.total, 2); assert.equal(result.included, 1); assert.equal(result.excluded, 1);
   assert.deepEqual(result.categories, { scheduled_readonly: 1 });
+  assert.deepEqual(result.reasons, { unknown: 1 });
+  const mixed = ["L0_CUSTOM_SHELL", "private-text", null].map(reason_code => ({ at: options.since, category: "no_active_task", reason_code }));
+  assert.deepEqual(summarizeGateDenials(mixed, options).reasons, { L0_CUSTOM_SHELL: 1, unknown: 2 });
   assert.equal(JSON.stringify(events), original);
   assert.equal(summarizeGateDenials(events, { ...options, excludeSessions: [] }).included, 2);
   assert.throws(() => summarizeGateDenials(events), /explicit time window/);

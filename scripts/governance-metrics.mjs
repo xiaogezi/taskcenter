@@ -15,7 +15,16 @@ const GATE_DENIAL_LOG_RETAINED = 2_000;
 
 const KNOWN_FAILURE_KINDS = new Set(["tool_approval", "filesystem_permission", "task_permission"]);
 
-export const NO_ACTIVE_TASK_RECOVERY = "Agent 应自行恢复任务准备：先查询当前真实 Session/workspace 的任务；同一交付已有任务时调用 taskcenter_task_resume 接续（包括完成声明后的合并、验证，无时间限制）；没有对应任务时，调用 taskcenter_task_begin 为当前已授权交付登记最小契约，包含必要的分析辅助与本地决策记录。核对 accepted=true、task_id 和任务归属后，在原授权范围内重试原操作并继续，不要仅报告被拦截就结束，也不要要求用户手动建任务或重复确认已有授权。纯查询的 L0 适配缺口不得靠创建无关写任务解决；不自动扩大授权、不接管其他 Session 任务，workspace/所有权或服务异常须按真实原因处理。";
+const denialReasons = new Set([
+  "L0_TOOL_NOT_READ_ONLY", "L0_WORKDIR_NOT_VERIFIED", "L0_CUSTOM_SHELL",
+  "L0_COMMAND_FORM_UNSUPPORTED", "L0_COMMAND_NOT_RECOGNIZED", "L0_NOT_ELIGIBLE",
+]);
+
+export function gateDenialReason(record) {
+  return record.category === "no_active_task" && denialReasons.has(record.reason_code) ? record.reason_code : "unknown";
+}
+
+export const NO_ACTIVE_TASK_RECOVERY = "Agent 应自行恢复任务准备：先核对本轮真实 Session/workspace 的新鲜绑定，缺失或变化时查询；归属冲突停写，离线只读并报告 TASKCENTER_UNAVAILABLE；同一交付补证或恢复时核对原任务后调用 taskcenter_task_resume 接续（包括完成声明后的合并、验证，无时间限制）；没有对应任务时，调用 taskcenter_task_begin 为当前已授权交付登记最小契约，包含必要的分析辅助与本地决策记录。核对 accepted=true、task_id 和任务归属后，在原授权范围内重试原操作并继续，不要仅报告被拦截就结束，也不要要求用户手动建任务或重复确认已有授权。纯查询的 L0 适配缺口不得靠创建无关写任务解决；不自动扩大授权、不接管其他 Session 任务，workspace/所有权或服务异常须按真实原因处理。";
 
 const GATE_DENIAL_GUIDANCE = {
   hook_timeout: {
@@ -144,6 +153,7 @@ export function gateDenialSnapshot(path, { limit = 20, now = Date.now() } = {}) 
       source: ["hook", "cli"].includes(value.source) ? value.source : "hook",
       ...Object.fromEntries(["session_id", "task_id", "run_id"].map(key => [key, sanitizeGateDenialId(value[key])])),
       failure_kind: sanitizeGateDenialFailureKind(value.failure_kind),
+      reason_code: gateDenialReason(value),
     }];
   });
   const records = events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, limit);
@@ -233,9 +243,11 @@ export function formatGateDenialAssessment(assessment) {
 export function recordGateDenial(path, input, now = Date.now()) {
   if (!path) throw new Error("gate denial path required");
   const at = new Date(Number.isFinite(now) ? now : Date.now()).toISOString();
+  const category = classifyGateDenial(input);
   const record = {
     at,
-    category: classifyGateDenial(input),
+    category,
+    reason_code: gateDenialReason({ category, reason_code: input?.reason_code }),
     source: ["hook", "cli"].includes(String(input?.source || "")) ? String(input.source) : "hook",
     session_id: sanitizeGateDenialId(input?.session_id),
     task_id: sanitizeGateDenialId(input?.task_id),
@@ -255,23 +267,24 @@ export function recordGateDenial(path, input, now = Date.now()) {
 
 export function buildGovernanceMetrics({ tasks = [], events = [], usageReport = null } = {}) {
   const visible = tasks.filter((task) => task.status !== "removed");
-  const groups = {
-    workflow_profile: groupMetrics(visible, events, (task) => task.workflowProfile || "legacy"),
-    task_class: groupMetrics(visible, events, (task) => task.taskClass || "unclassified"),
-    model: groupMetrics(visible, events, (task) => task.model || "unknown"),
-  };
   const generatedAt = Date.parse(usageReport?.generatedAt || "");
   const windowDuration = Number(usageReport?.windows?.["24h"]?.durationMs || 86_400_000);
   const windowStart = Number.isFinite(generatedAt) ? generatedAt - windowDuration : -Infinity;
-  const completed = visible.filter((task) => isCompleted(task) && timestampOf(task) >= windowStart);
-  const windowEvents = events.filter((event) => eventTimestamp(event) >= windowStart);
-  const touchedTaskIds = new Set(windowEvents.map((event) => event.task_id).filter(Boolean));
+  const inWindow = at => !Number.isFinite(generatedAt) || (at >= windowStart && at <= generatedAt);
+  const completed = visible.filter(task => isCompleted(task) && inWindow(timestampOf(task)));
+  const visibleIds = new Set(visible.map(task => task.id));
+  const windowEvents = events.filter(event => event.task_id && visibleIds.has(event.task_id) && inWindow(eventTimestamp(event)));
+  const groups = {
+    workflow_profile: groupMetrics(visible, completed, windowEvents, (task) => task.workflowProfile || "legacy"),
+    task_class: groupMetrics(visible, completed, windowEvents, (task) => task.taskClass || "unclassified"),
+    model: groupMetrics(visible, completed, windowEvents, (task) => task.model || "unknown"),
+  };
   const overallUsage = usageReport?.overall || {};
   const estimatedCredits = finiteOrNull(overallUsage.estimatedCredits);
   const creditsEstimation = ["complete", "partial", "unestimable"].includes(overallUsage.creditsEstimation)
     ? overallUsage.creditsEstimation
     : estimatedCredits === null ? "unestimable" : "complete";
-  const continuations = number(overallUsage.modelContinuations);
+  const continuations = finiteOrNull(overallUsage.modelContinuations);
   const attributionCoverage = buildAttributionCoverage(usageReport?.windows?.["24h"]);
   const diagnostics = buildDiagnosticMetrics(visible, windowStart);
   const reviews = buildReviewMetrics(visible);
@@ -280,15 +293,13 @@ export function buildGovernanceMetrics({ tasks = [], events = [], usageReport = 
     completedTasks: completed.length,
     creditsPerCompletedTask: estimatedCredits === null || !completed.length ? null : estimatedCredits / completed.length,
     creditsEstimation,
-    modelContinuationsPerTask: completed.length ? continuations / completed.length : null,
+    modelContinuationsPerTask: completed.length && continuations !== null ? continuations / completed.length : null,
     inputTokens: {
-      average: number(overallUsage.input?.average),
-      p50: number(overallUsage.input?.p50),
-      p95: number(overallUsage.input?.p95),
+      average: finiteOrNull(overallUsage.input?.average),
+      p50: finiteOrNull(overallUsage.input?.p50),
+      p95: finiteOrNull(overallUsage.input?.p95),
     },
-    taskCenterCallsPerTask: touchedTaskIds.size ? windowEvents.filter((event) => event.task_id).length / touchedTaskIds.size : 0,
-    reworkRate: completed.length ? completed.filter(hasRework).length / completed.length : 0,
-    durationMs: distribution(completed.map(durationMs).filter(Number.isFinite)),
+    ...deliveryMetrics(completed, windowEvents),
     attributionCoverage,
     diagnostics,
     reviews,
@@ -402,18 +413,24 @@ function summarizeCycle(cycle) {
 
 function buildAttributionCoverage(window) {
   const rows = Array.isArray(window?.byTask) ? window.byTask : [];
-  const totalEvents = number(window?.totals?.count);
-  const totalInputTokens = number(window?.totals?.usage?.input);
-  const unattributed = rows.find((item) => item.id === "unattributed") || {};
-  const unattributedEvents = number(unattributed.count);
-  const unattributedInputTokens = number(unattributed.usage?.input);
-  const attributedEvents = rows.length ? Math.max(0, totalEvents - unattributedEvents) : 0;
-  const attributedInputTokens = rows.length ? Math.max(0, totalInputTokens - unattributedInputTokens) : 0;
+  // Only a reconciled partition can distinguish full coverage from missing rows.
+  function coverage(read) {
+    const total = read(window?.totals);
+    const known = Number.isSafeInteger(total) && total >= 0;
+    const complete = known && rows.length > 0 && rows.every(row => row?.id && Number.isSafeInteger(read(row)) && read(row) >= 0)
+      && rows.reduce((sum, row) => sum + read(row), 0) === total;
+    const attributed = complete ? rows.reduce((sum, row) => sum + (row.id === "unattributed" ? 0 : read(row)), 0) : null;
+    return { total: known ? total : null, attributed, ratio: complete && total ? attributed / total : null };
+  }
+  const events = coverage(row => row?.count);
+  const input = coverage(row => row?.usage?.input);
   return {
-    eventRatio: totalEvents ? attributedEvents / totalEvents : 0,
-    inputTokenRatio: totalInputTokens ? attributedInputTokens / totalInputTokens : 0,
-    attributedEvents,
-    totalEvents,
+    eventRatio: events.ratio,
+    inputTokenRatio: input.ratio,
+    attributedEvents: events.attributed,
+    totalEvents: events.total,
+    attributedInputTokens: input.attributed,
+    totalInputTokens: input.total,
     note: "仅反映 Token 事件能否唯一归属 TaskCenter task，不作为个人或模型绩效指标。",
   };
 }
@@ -435,7 +452,23 @@ function buildDiagnosticMetrics(tasks, windowStart) {
   };
 }
 
-function groupMetrics(tasks, events, keyOf) {
+function deliveryMetrics(completed, events) {
+  const touched = new Set(events.map(event => event.task_id)).size;
+  const signals = completed.filter(hasRework).length;
+  return {
+    ledgerEvents: events.length,
+    touchedTasks: touched,
+    ledgerEventsPerTask: touched ? events.length / touched : null,
+    recordedToolCalls: events.filter(event => event.type === "tool.call").length,
+    taskCenterCallsPerTask: null, // Reads are absent and one write may derive multiple ledger events.
+    reworkSignalTasks: signals,
+    reworkRate: completed.length ? signals / completed.length : null,
+    durationMs: distribution(completed.map(durationMs).filter(Number.isFinite)),
+    elapsedMs: distribution(completed.map(completedDurationMs).filter(Number.isFinite)),
+  };
+}
+
+function groupMetrics(tasks, windowCompleted, events, keyOf) {
   const groups = new Map();
   for (const task of tasks) {
     const key = keyOf(task);
@@ -443,15 +476,13 @@ function groupMetrics(tasks, events, keyOf) {
     groups.get(key).push(task);
   }
   return [...groups.entries()].map(([key, values]) => {
-    const completed = values.filter(isCompleted);
     const taskIds = new Set(values.map((task) => task.id));
+    const completed = windowCompleted.filter(task => taskIds.has(task.id));
     return {
       key,
       tasks: values.length,
       completed: completed.length,
-      taskCenterCallsPerTask: values.length ? events.filter((event) => taskIds.has(event.task_id)).length / values.length : 0,
-      reworkRate: completed.length ? completed.filter(hasRework).length / completed.length : 0,
-      durationMs: distribution(completed.map(durationMs).filter(Number.isFinite)),
+      ...deliveryMetrics(completed, events.filter(event => taskIds.has(event.task_id))),
     };
   }).sort((left, right) => right.tasks - left.tasks || left.key.localeCompare(right.key));
 }
@@ -470,6 +501,8 @@ function isCompleted(task) { return task.status === "verified" || task.acceptanc
 function isIndependentReviewTask(task) { return ["ocr", "ocr_review", "independent_review"].includes(task.routing?.taskClass || task.taskClass); }
 function hasRework(task) {
   return (task.requirementResults || []).some((item) => item.status === "failed")
+    || (task.verificationClaims || []).some(item => item.status === "failed")
+    || (task.acceptanceRecords || []).some(item => item.outcome === "rejected")
     || (task.reviewAttestations || []).some((item) => ["changes_requested", "rejected"].includes(item.verdict));
 }
 function durationMs(task) {
@@ -479,9 +512,9 @@ function completedDurationMs(task) {
   if (!isCompleted(task)) return NaN;
   const end = Date.parse(task.actualAt || task.acceptanceRecords?.at(-1)?.observed_at || "");
   const start = Date.parse(task.firstStartedAt || task.startedAt || task.createdAt || "");
-  return Number.isFinite(end) && Number.isFinite(start) ? Math.max(0, end - start) : NaN;
+  return Number.isFinite(end) && Number.isFinite(start) && end >= start ? end - start : NaN;
 }
-function timestampOf(task) { return Date.parse(task.actualAt || task.updatedAt || task.createdAt || "") || -Infinity; }
+function timestampOf(task) { return Date.parse(task.actualAt || task.acceptanceRecords?.at(-1)?.observed_at || ""); }
 function eventTimestamp(event) { return Date.parse(event.recorded_at || event.recordedAt || event.created_at || event.createdAt || "") || -Infinity; }
 function distribution(values) {
   const sorted = values.slice().sort((a, b) => a - b);

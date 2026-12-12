@@ -407,7 +407,11 @@ test("预算到限仍允许实现验证提交及任务更新，prepare 返回绑
   const other = await post({ type: "task.create", session_id: target, workspace: "/work", task_id: "resume-conflict", title: "另一交付", goal: "另一交付", plan: ["implement"], acceptance_criteria: ["pass"], contract_version: "v2", scope: ["other"], non_goals: [], review_policy: "not_required", workflow_profile: "fast" });
   assert.equal(other.status, 201);
   assert.equal((await resume(target)).status, 409, "同 Session 接续不能绕过单活跃任务限制");
+  const current = await runHook("user-prompt-submit", "codex", { session_id: target, cwd: "/work" });
+  assert.equal(JSON.parse(JSON.parse(current.stdout).hookSpecificOutput.additionalContext).task_id, "resume-conflict");
   assert.equal((await post({ type: "task.update", session_id: target, task_id: "resume-conflict", status: "cancelled" })).status, 200);
+  const cancelled = await runHook("user-prompt-submit", "codex", { session_id: target, cwd: "/work" });
+  assert.match(JSON.parse(JSON.parse(cancelled.stdout).hookSpecificOutput.additionalContext).recovery_instructions, /已取消任务不可恢复/);
   const continued = await resume(target);
   assert.equal(continued.status, 200);
   const continuedTask = await continued.json();
@@ -494,6 +498,8 @@ const objectInspectionCommands = [
   `git diff --name-only ${objectSha} ${"b".repeat(40)} -- project-context/`,
 ];
 const unsafeObjectCommands = [
+  "git rev-parse --show-toplevel HEAD && touch sentinel",
+  "git rev-parse --show-toplevel HEAD --git-dir",
   "git show-ref --exclude-existing",
   "git rev-parse --git-dir",
   "git rev-parse --verify --output-object-format=sha256 refs/heads/dev",
@@ -520,7 +526,7 @@ test("L0 无任务可从 dev 固定 SHA 读取 Git 对象，写入与跨工作�
   const check = (cmd, workdir = rootPath) => runHook("pre-tool-use", "codex", {
     session_id, cwd: rootPath, tool_name: "exec_command", tool_input: { cmd, workdir },
   });
-  for (const cmd of objectInspectionCommands) {
+  for (const cmd of [...objectInspectionCommands, "git rev-parse --show-toplevel HEAD", "rtk git rev-parse --show-toplevel HEAD"]) {
     const result = await check(cmd);
     assertInstalledL0(result, cmd, rootPath);
   }
@@ -531,6 +537,12 @@ test("L0 无任务可从 dev 固定 SHA 读取 Git 对象，写入与跨工作�
     tool_input: { command: "*** Begin Patch\n*** Add File: /tmp/automation/memory.md\n+baseline\n*** End Patch" },
   });
   assert.equal(memory.code, 2);
+  const denial = JSON.parse((await readFile(paths.TASKCENTER_GATE_DENIALS_PATH, "utf8")).trim().split("\n").at(-1));
+  assert.equal(denial.category, "no_active_task");
+  assert.equal(denial.reason_code, "L0_TOOL_NOT_READ_ONLY");
+  assert.doesNotMatch(JSON.stringify(denial), /automation|baseline|Begin Patch/);
+  const snapshot = await (await fetch(`${base}/gate-denials?limit=1`)).json();
+  assert.deepEqual(snapshot.records[0], denial);
 });
 
 test("dev 对象巡检不采纳当前分支和未提交内容", async () => {
@@ -1379,6 +1391,7 @@ test("scheduled_readonly 仅绕过 active task 并限制为 inStory 精确只读
     { tool_name: "exec_command", tool_input: { cmd: "git ls-files", shell: "/bin/sh" } },
     { tool_name: "Bash", tool_input: { command: "pwd", shell: "/tmp/custom-shell" } },
     { tool_name: "exec_command", tool_input: { cmd: "pwd", shell: null } },
+    { tool_name: "exec_command", tool_input: { cmd: "git rev-parse --show-toplevel HEAD" } },
     ...unsafeObjectCommands.map(cmd => ({ tool_name: "exec_command", tool_input: { cmd } })),
     { tool_name: "exec_command", tool_input: { cmd: "git show-ref --verify refs/heads/dev && git status --short" } },
     { tool_name: "exec_command", tool_input: { cmd: objectInspectionCommands[0], workdir: tempDir } },
@@ -2105,6 +2118,7 @@ test("只读拒绝查询校验条数与安全字段；上报失败仍给本地�
     assert.equal(response.status, 200);
     const snapshot = await response.json();
     assert.equal(snapshot.records[0].session_id, "safe-session");
+    assert.equal(snapshot.records[0].reason_code, "unknown");
     assert.doesNotMatch(JSON.stringify(snapshot), /secret-command|secret-token|claim_token/);
     assert.ok(snapshot.assessments[0].recovery);
   }
@@ -2131,23 +2145,29 @@ test("只读拒绝查询校验条数与安全字段；上报失败仍给本地�
 });
 
 test("ordinary hooks use only one current-session preparation; no all-session fetch or stale permission", async context => {
-  let calls = [], active = true;
+  let calls = [], active = true, recorded;
   const probe = createServer(async (req, res) => {
     calls.push(req.url.split("?")[0]);
     if (req.url.startsWith("/task-prepare?")) {
       assert.equal(new URL(req.url, "http://localhost").searchParams.get("view"), "gate");
       res.end(JSON.stringify({ session_id: "hot-path", task_id: active ? "active" : null, active_task: active ? { id: "active", sessionId: "hot-path", status: "in_progress" } : null, scheduled_readonly: null, gate_allowlisted: false }));
-    } else if (req.url === "/task-events" || req.url === "/gate-denials") { req.resume(); res.end("{}"); }
+    } else if (req.url === "/task-events" || req.url === "/gate-denials") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      recorded = JSON.parse(body);
+      res.end("{}");
+    }
     else { res.writeHead(500); res.end('{"error":"unexpected all-session request"}'); }
   });
   await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
   context.after(() => { probe.closeAllConnections(); probe.close(); });
   const url = `http://127.0.0.1:${probe.address().port}`;
-  const payload = { session_id: "hot-path", cwd: "/work", tool_name: "exec_command", tool_input: { cmd: "touch /work/probe" } };
+  const payload = { session_id: "hot-path", task_id: "stale", cwd: "/work", tool_name: "exec_command", tool_input: { cmd: "touch /work/probe" } };
   const allowed = await runHook("pre-tool-use", "codex", payload, [], url);
   assert.equal(allowed.code, 0, allowed.stderr);
   assert.equal(calls.filter(path => path === "/task-prepare").length, 1);
   assert.ok(!calls.includes("/session-status"));
+  assert.equal(recorded.task_id, "active");
   active = false; calls = [];
   const denied = await runHook("pre-tool-use", "codex", payload, [], url);
   assert.equal(denied.code, 2);
@@ -2162,6 +2182,9 @@ test("ordinary hooks use only one current-session preparation; no all-session fe
     assert.equal(result.code, 2);
     assert.match(result.stderr, new RegExp(reason));
     assert.doesNotMatch(result.stderr, /private-probe-path/);
+    assert.equal(recorded.reason_code, reason);
+    assert.equal(recorded.task_id, "");
+    assert.doesNotMatch(JSON.stringify(recorded), /private-probe-path|\/work|stale/);
   }
 });
 

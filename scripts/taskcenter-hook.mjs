@@ -986,7 +986,8 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
     index += 2;
   }
   const gitArgs = args.slice(index);
-  if (isGitObjectInspection(gitArgs)) {
+  if (isGitObjectInspection(gitArgs) || (!remote && gitArgs.length === 3
+    && gitArgs[0] === "rev-parse" && gitArgs[1] === "--show-toplevel" && gitArgs[2] === "HEAD")) {
     const base = canonicalExistingPath(resolveInputPath(gitCwd));
     const root = canonicalExistingPath(workspace);
     return Boolean(base && root && isWithinPath(base, root));
@@ -1120,9 +1121,10 @@ async function reportGateDenial(error) {
     if (!sessionId) throw new Error("缺少真实 Session，未上报拒绝记录。");
     const result = await requestOnce("POST", "/gate-denials", {
       source: "hook",
-      message: String(error.message || "").slice(0, 500),
+      message: error.reason_code ? "TASKCENTER_NO_ACTIVE_TASK 无活跃任务" : String(error.message || "").slice(0, 500),
+      reason_code: error.reason_code,
       session_id: sessionId,
-      task_id: preparedTask?.active_task?.id || event.task_id || "",
+      task_id: preparedTask?.active_task?.id || "",
       run_id: "",
       failure_kind: "",
     }, { report: true });
@@ -1313,7 +1315,7 @@ async function recordToolCall(task) {
       type: "tool.call",
       event_id: `hook-tool-${event.call_id || event.tool_use_id || `${sessionId}-${Date.now()}`}`,
       session_id: task.sessionId || sessionId,
-      task_id: event.task_id || task.id,
+      task_id: task.id,
       tool_name: event.tool_name || event.tool || event.name,
       tool_use_id: event.tool_use_id || event.call_id || "",
     });
@@ -1381,7 +1383,7 @@ async function isGateAllowlistedSession() {
 }
 
 async function requireTask() {
-    if (preparedTask?.active_task) return preparedTask.active_task;
+  if (preparedTask?.active_task) return preparedTask.active_task;
   if (preparedTask) throw noActiveTaskError();
   const result = await request("GET", "/session-status");
   const current = Array.isArray(result.sessions)
@@ -1407,7 +1409,9 @@ function noActiveTaskError() {
     L0_COMMAND_FORM_UNSUPPORTED: "命令形式不在可验证的只读范围内。",
     L0_COMMAND_NOT_RECOGNIZED: "未能确认命令入口、参数或其行为是只读。纯查询不要为此创建无关任务。",
   }[issue] || "未获得该会话的免任务读取资格。";
-  return new Error(`当前 Session 无活跃任务（TASKCENTER_NO_ACTIVE_TASK）。真实 Hook 身份：${JSON.stringify({ session_id: sessionId, workspace })}。\n该操作不满足 L0 确定性只读规则。${issue ? `[${issue}] ` : ""}${explanation}`);
+  const error = new Error(`当前 Session 无活跃任务（TASKCENTER_NO_ACTIVE_TASK）。真实 Hook 身份：${JSON.stringify({ session_id: sessionId, workspace })}。\n该操作不满足 L0 确定性只读规则。${issue ? `[${issue}] ` : ""}${explanation}`);
+  error.reason_code = issue || "L0_NOT_ELIGIBLE";
+  return error;
 }
 
 async function prepareCurrentTask() {
@@ -1437,12 +1441,14 @@ async function provideTaskPreparationContext() {
       const cursorPath = prepared.truncated ? "continuation_cursor" : "contract.continuation_cursor";
       context.binding_instructions = `所需契约或交接不全时，用 taskcenter_response_continue 读取 ${cursorPath}；按游标续读（包括内层 contract）。`;
     } else if (prepared.active_task) {
-      context.binding_instructions = "同一交付直接沿用本轮任务绑定。执行收尾用 taskcenter_task_close，核对完成与待补项。";
+      context.binding_instructions = "同一交付直接沿用本轮任务绑定；冲突停写，变更后重查。收尾 taskcenter_task_close。";
     }
     if (prepared.active_task === null && !prepared.truncated) {
-      context.recovery_instructions = prepared.task_id === null
-        ? "纯查询直接继续；已授权的新交付直接 taskcenter_task_begin；继续已归档的同一交付时，使用原 task_id 和真实会话调用 taskcenter_task_resume。"
-        : "继续同一交付用 taskcenter_task_resume（含已完成任务，无时间限制）；纯查询直接继续，已授权的新交付用 taskcenter_task_begin。";
+      context.recovery_instructions = prepared.status === "cancelled"
+        ? "已取消任务不可恢复；纯查询直接继续，已授权的新交付用 taskcenter_task_begin。"
+        : prepared.task_id === null
+          ? "纯查询直接继续；已授权的新交付直接 taskcenter_task_begin；同目标补证或已归档的同一交付先核对原 task_id 再 taskcenter_task_resume。离线只读。"
+          : "同目标补证核对原任务后 taskcenter_task_resume（无时间限制）；纯查询直接继续，已授权的新交付用 taskcenter_task_begin。归属冲突停写，离线只读。";
     }
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: JSON.stringify(context) } }));
     return;

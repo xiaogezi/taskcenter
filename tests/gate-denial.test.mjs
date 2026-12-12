@@ -38,12 +38,14 @@ test("拒绝即时记录只落安全分类，单次拒绝给出恢复与验证�
     const { record, assessment } = recordGateDenial(path, {
       source: "hook",
       message: "该命令不满足 L0 确定性只读规则（L0_COMMAND_NOT_RECOGNIZED），当前 Session 无活跃任务或有效 delegation；secret-token",
+      reason_code: "secret-token",
       session_id: "sess-a",
       task_id: "",
       run_id: "",
     }, NOW);
     assert.equal(record.category, "no_active_task");
     assert.equal(record.session_id, "sess-a");
+    assert.equal(record.reason_code, "unknown");
     assert.equal(assessment.level, "single");
     assert.match(assessment.recovery, /taskcenter_task_resume/);
     assert.match(assessment.verification, /task-prepare|任务门禁通过/);
