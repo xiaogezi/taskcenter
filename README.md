@@ -215,6 +215,8 @@ rtk node "/absolute/path/to/taskcenter/scripts/scheduled-report-probe.mjs" --rep
 
 Codex 配置中的 `UserPromptSubmit` Hook 会在非门禁豁免 Session 没有活跃正式任务时，提前向 Agent 注入任务准备指令。已登记的普通 Session 在当前工作区可通过 L0 快速通道运行已核验的确定性只读命令，不等待控制服务或要求活跃任务：`pwd`、`ls`、`cat`、`head`、`tail`、`wc`、`du`、`stat`、`file`、`rg`、`sed -n`、受限 `find`，以及限定的只读 `git` 子命令（含普通本地工作区内的 `git rev-parse --show-toplevel HEAD`，可选前缀 `rtk`）。重定向、管道、命令替换、解释器和复合命令均会 fail-closed；提示会要求拆成单条只读命令，或创建任务。快速通道不逐次记录 L0 计数，也不创建任务、验收或 Review，不记录命令历史。未登记、工作区不匹配、注册表不可读或定时巡检 Session 不使用快速通道，继续执行原门禁。
 
+普通会话可单独执行 `date -u` 或 `rtk proxy date -u` 查询 UTC 时间。Hook 校验命令安装位置，不接受额外参数、命令组合或自定义 shell。定时巡检不开放这项查询。
+
 拒绝日志保留 `category` 大类和原有去重口径。`GET /gate-denials?limit=20` 返回 `reason_code`，离线 `scripts/gate-denial-report.mjs` 在原时间窗与排除条件下汇总 `reasons`。对 `no_active_task` 只记录固定 L0 细因（工具、目录、自定义 shell、命令形式、命令未识别或免任务资格），不保存命令、工作区路径和错误正文。缺字段的旧记录和未识别值显示 `unknown`，不能据此判定为写操作。
 
 `taskcenter_governance_metrics` 的总计与分组使用同一 24 小时窗口。分组 tasks 为可见任务存量，completed 按完成时间筛选。可见任务的 `ledgerEvents` 包括派生事件，`ledgerEventsPerTask` 分母为有事件的任务数。`recordedToolCalls` 只计已记录的 `tool.call`，无法从账本还原控制面请求次数，`taskCenterCallsPerTask` 为 null。完成任务的 `durationMs` 仅统计正的活跃计时，`elapsedMs` 单列起始至完成的自然耗时。`reworkRate` 是有验收条件失败、验证失败、审查要求修改或拒绝、验收驳回记录的完成任务占比，每任务计一次，仅代表返工信号。接续本身不计入。归属覆盖按事件与输入 Token 分别核对分项总和，分项缺失、不守恒或分母为零时比率为 null。

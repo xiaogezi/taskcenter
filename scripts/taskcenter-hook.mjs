@@ -873,6 +873,12 @@ function ordinaryInspectionIssue(payload) {
     ? payload.tool_input
     : {};
   const command = String(input.cmd || input.command || payload.command || "").trim();
+  // Keep the UTC probe out of batches, recursive shells and remote commands.
+  if (command === "date -u" || command === "rtk proxy date -u") {
+    const cwd = input.workdir || input.cwd || workspace;
+    return isTrustedInspectionEntry("date", { cwd, allowBuiltins: false })
+      && (command === "date -u" || isTrustedInspectionEntry("rtk", { cwd })) ? null : "L0_COMMAND_NOT_RECOGNIZED";
+  }
   const batch = command && inspectionBatch(command);
   if (!batch) return "L0_COMMAND_FORM_UNSUPPORTED";
   return batch.every(({ words, heredoc }) => isReadOnlyCommand(words, heredoc, input.workdir || input.cwd || workspace))

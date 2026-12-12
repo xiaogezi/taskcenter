@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 修复已登记普通会话无活跃任务时误拦 `date -u` 和 `rtk proxy date -u` 的问题。仅允许独立查询，定时巡检权限保持不变。
+
 - 细分任务接续、补证与冲突提示，普通本地只读入口支持 `git rev-parse --show-toplevel HEAD`。拒绝日志和查询新增白名单细因，旧记录保留未知。治理统计区分账本事件、工具调用、活跃时间和自然耗时，统一分组窗口与返工、归属覆盖口径。
 
 - 新增 Antigravity 单参数 Jev explore 与 jev-rerank `--json` 的免活跃任务只读通道，绑定真实宿主会话、审核 SHA-256 和严格载荷校验；保留 Codex 原命令改写及其他执行门禁。

@@ -392,7 +392,9 @@ test("预算到限仍允许实现验证提交及任务更新，prepare 返回绑
   assert.equal(targetPrepared.handoff_required, false);
   assert.equal((await run("exec_command", { cmd: "touch x" })).code, 2, "原 Session 不再具有写入归属");
   const targetRun = (tool_name, tool_input) => runHook("pre-tool-use", "codex", { session_id: target, cwd: "/work", tool_name, tool_input });
-  const finish = await post({ type: "task.update", session_id: target, task_id: created.task.id, status: "done_claimed", evidence: ["fixture completion"], due_at: "2020-01-01T00:00:00.000Z" });
+  assert.equal((await runHook("session-start", "codex", { session_id: target, cwd: "/work" })).code, 0);
+  assert.equal((await (await fetch(`${base}/task-prepare?session_id=${target}`)).json()).task_id, created.task.id);
+  const finish = await post({ type: "task.close", session_id: target, task_id: created.task.id, status: "done_claimed", evidence: ["fixture completion"], due_at: "2020-01-01T00:00:00.000Z" });
   assert.equal(finish.status, 200);
   const denied = await targetRun("exec_command", { cmd: "git merge feature" });
   assert.equal(denied.code, 2);
@@ -406,6 +408,7 @@ test("预算到限仍允许实现验证提交及任务更新，prepare 返回绑
   assert.equal((await resume("wrong-owner")).status, 409);
   const other = await post({ type: "task.create", session_id: target, workspace: "/work", task_id: "resume-conflict", title: "另一交付", goal: "另一交付", plan: ["implement"], acceptance_criteria: ["pass"], contract_version: "v2", scope: ["other"], non_goals: [], review_policy: "not_required", workflow_profile: "fast" });
   assert.equal(other.status, 201);
+  assert.ok(!(await other.json()).task.evidence?.includes("fixture completion"));
   assert.equal((await resume(target)).status, 409, "同 Session 接续不能绕过单活跃任务限制");
   const current = await runHook("user-prompt-submit", "codex", { session_id: target, cwd: "/work" });
   assert.equal(JSON.parse(JSON.parse(current.stdout).hookSpecificOutput.additionalContext).task_id, "resume-conflict");
@@ -419,6 +422,18 @@ test("预算到限仍允许实现验证提交及任务更新，prepare 返回绑
   assert.equal(continuedTask.active_task.status, "in_progress");
   assert.equal((await targetRun("exec_command", { cmd: "git merge feature" })).code, 0, "同一任务接续后合并命令可通过门禁；不实际执行 Git");
   assert.equal((await resume(target)).status, 200, "已接续调用可重试");
+  const supplement = await post({ type: "task.update", session_id: target, task_id: created.task.id, evidence: ["fixture supplement"] });
+  const supplemented = (await supplement.json()).task;
+  assert.equal(supplemented.id, created.task.id);
+  assert.ok(supplemented.evidence.includes("fixture supplement"));
+  const events = (await readFile(paths.TASKCENTER_TASK_EVENTS_PATH, "utf8")).trim().split("\n").map(JSON.parse);
+  const related = events.filter(e => [created.task.id, "resume-conflict"].includes(e.task_id));
+  assert.equal(related.filter(e => e.task_id === created.task.id && e.type === "task.create").length, 1);
+  assert.deepEqual(related.filter(e => e.evidence?.some(ref => ref.startsWith("fixture ")))
+    .map(e => [e.task_id, e.type, e.evidence]), [
+    [created.task.id, "task.close", ["fixture completion"]],
+    [created.task.id, "task.update", ["fixture supplement"]],
+  ]);
   // Core closure simulates an independently authorized close without weakening ownership gates.
   const closed = await fetch(`${base}/core/task-events`, { method: "POST", headers: { "Content-Type": "application/json", "X-TaskCenter-Task": "mcp" }, body: JSON.stringify({ type: "task.update", session_id: target, task_id: created.task.id, status: "cancelled" }) });
   assert.equal(closed.status, 200);
@@ -689,6 +704,27 @@ test("Hook 拒绝即时记录安全分类并给出可执行恢复步骤", async 
   const records = (await readFile(paths.TASKCENTER_GATE_DENIALS_PATH, "utf8")).trim().split("\n").map(JSON.parse);
   assert.ok(records.some((record) => record.session_id === session_id && record.category === "no_active_task"));
   assert.doesNotMatch(JSON.stringify(records), /secret-sentinel/);
+});
+
+test("L0 UTC 仅允许独立的 date -u 和可信代理", async () => {
+  const session_id = "019f0000-0000-7000-8000-0000000000da";
+  const identity = { session_id, cwd: rootPath };
+  assert.equal((await runHook("session-start", "codex", identity)).code, 0);
+  const run = (cmd, env) => runHook("pre-tool-use", "codex", { ...identity, tool_name: "exec_command", tool_input: { cmd } }, [], base, env);
+  const queries = ["date -u", "rtk proxy date -u"];
+  const denied = ["date", "date -s now", "date -u 121212122026", "date -u +%s", "rtk proxy date -u -u",
+    "rtk proxy date -u 121212122026", "rtk date -u", "date -u; pwd", "sh -c 'date -u'", "date -u > out"];
+  for (const cmd of denied) assert.equal((await run(cmd)).code, 2, cmd);
+  const bin = join(tempDir, "utc-bin");
+  await mkdir(bin);
+  const shadow = { PATH: `${bin}:${process.env.PATH}` };
+  await writeFile(join(bin, "rtk"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  assert.equal((await run("rtk proxy date -u", shadow)).code, 2);
+  await writeFile(join(bin, "date"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  assert.equal((await run("date -u", shadow)).code, 2);
+  const results = await Promise.all(queries.map(cmd => run(cmd)));
+  assert.deepEqual(results.map(r => r.code), queries.map(cmd => installedInspection(cmd) ? 0 : 2));
+  for (const result of results) if (result.code === 0) assert.match(result.stdout, /L0.*快速放行/);
 });
 
 test("L0 仅向已登记且无任务 Session 放行确定性只读命令", async () => {
@@ -1386,6 +1422,8 @@ test("scheduled_readonly 仅绕过 active task 并限制为 inStory 精确只读
   await writeFile(reportPath, initialReport);
 
   const blockedCases = [
+    { tool_name: "exec_command", tool_input: { cmd: "date -u" } },
+    { tool_name: "exec_command", tool_input: { cmd: "rtk proxy date -u" } },
     { tool_name: "exec_command", tool_input: { cmd: "/usr/sbin/scutil --proxy" } },
     { tool_name: "exec_command", tool_input: { cmd: "pwd", shell: "/tmp/custom-shell" } },
     { tool_name: "exec_command", tool_input: { cmd: "git ls-files", shell: "/bin/sh" } },
