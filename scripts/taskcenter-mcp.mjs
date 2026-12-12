@@ -132,24 +132,24 @@ const taskFields = {
 };
 
 toolRegistry.register("taskcenter_agent_capabilities", {
-  description: "查询 TaskCenter 已实现的客户端适配能力；不代表客户端已连接，也不授予权限。",
+  description: "查客户端适配能力，不证明已连接或授权。",
   inputSchema: z.object({ agent: z.enum(AGENT_IDS).optional() }).strict(),
 }, async ({ agent }) => result({ clients: (agent ? [agent] : AGENT_IDS).map(agentCapabilities) }));
 
 toolRegistry.register("taskcenter_client_context", {
-  description: "读取宿主注入的可信 Session 身份；缺失或冲突时返回错误，不生成或猜测 ID。",
+  description: "取宿主可信 Session ID。缺失或冲突即报错。",
   inputSchema: z.object({}).strict(),
 }, async (_input, extra) => result(resolveTrustedMcpSession(extra)));
 
 toolRegistry.register("taskcenter_session_register", {
   title: "注册 TaskCenter Session",
-  description: "开始任务前登记当前 Session、工作目录和任务协议。",
+  description: "登记当前 Session、工作目录与任务协议。",
   inputSchema: z.object({ session_id: z.string().min(1).max(200), agent: z.enum(AGENT_IDS).optional(), provider: z.string().max(80).optional(), model: z.string().max(120).optional(), workspace: z.string().min(1).max(4_096), project_id: z.string().max(200).optional(), event_id: z.string().max(200).optional(), rationale: z.string().max(1_000).optional(), response_mode: responseMode }).strict(),
 }, async (input) => report("session.register", input));
 
 toolRegistry.register("taskcenter_task_begin", {
   title: "开始 TaskCenter 任务",
-  description: "登记真实 Session 并创建 v2 任务；上个任务结束后可继续新建。默认返回摘要。",
+  description: "登记真实 Session 并建 v2 任务，前一任务结束后可新建。默认返回摘要。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200),
     workspace: z.string().min(1).max(4_096),
@@ -196,7 +196,7 @@ toolRegistry.register("taskcenter_task_begin", {
 
 toolRegistry.register("taskcenter_task_create", {
   title: "创建 TaskCenter 任务",
-  description: "在修改代码前创建正式任务。新客户端应使用 contract_version=v2 并填写 scope、non_goals、workflow_profile；standard/strict 还必须提供 verification_plan。旧调用保持 legacy 兼容。",
+  description: "改代码前建任务。新客户端填 contract_version=v2、scope、non_goals、workflow_profile，standard/strict 另填 verification_plan。兼容 legacy。",
   inputSchema: z.object({ ...taskFields, title: z.string().min(1).max(200), goal: z.string().min(1).max(1_000), acceptance_criteria: z.array(acceptanceCriterion).min(1).max(50), plan: z.array(z.string().min(1).max(500)).min(1).max(20) }).strict(),
 }, async (input) => report("task.create", input));
 
@@ -208,7 +208,7 @@ toolRegistry.register("taskcenter_task_update", {
 
 toolRegistry.register("taskcenter_task_report", {
   title: "上报 TaskCenter 任务结果",
-  description: "上报任务过程结果、变更文件、测试、证据和复盘；v2 正式完成必须使用 taskcenter_task_close。",
+  description: "记录进展、变更、测试和证据。v2 收尾用 taskcenter_task_close。",
   inputSchema: z.object(taskFields).extend({ task_id: z.string().min(1).max(200), status: z.enum(["in_progress", "blocked", "done_claimed"]).optional() }).strict(),
 }, async (input) => reportTaskProgress(input));
 
@@ -239,7 +239,7 @@ toolRegistry.register("taskcenter_task_close", {
 
 toolRegistry.register("taskcenter_task_requirement_report", {
   title: "上报 TaskCenter 验收条件结果",
-  description: "追加一条验收条件结果；passed/failed 必须引用证据，not_applicable 必须说明原因。",
+  description: "记录验收条件结果。通过或失败需证据，不适用需理由。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     contract_revision: z.number().int().positive().optional(),
@@ -251,7 +251,7 @@ toolRegistry.register("taskcenter_task_requirement_report", {
 
 toolRegistry.register("taskcenter_task_verification_report", {
   title: "上报 TaskCenter 验证证据",
-  description: "追加 Verification Claim；TaskCenter 保存证据并计算新鲜度，但不会执行命令。",
+  description: "记录验证证据并检查时效，不执行命令。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), requirement_id: z.string().max(120).optional(), kind: verificationKind,
@@ -264,7 +264,7 @@ toolRegistry.register("taskcenter_task_verification_report", {
 
 toolRegistry.register("taskcenter_task_review_report", {
   title: "上报 TaskCenter 独立审查",
-  description: "追加 Review Attestation；同一 reviewer 先给出规格符合性、再给出代码质量结论，总体 verdict 必须与两个分项及未决项一致。是否要求 reviewer 与实现者独立由版本化 Workspace Policy 决定。",
+  description: "记录 Review Attestation。同一审查人先评规格再评质量，verdict 须符合两项与未决项。独立性按版本化工作区策略。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), reviewer: z.union([actorIdentity, z.string().min(1).max(200)]), reviewer_session_id: z.string().max(200).optional(),
@@ -308,7 +308,7 @@ toolRegistry.register("taskcenter_task_phase_report", {
 
 toolRegistry.register("taskcenter_task_diagnostic_report", {
   title: "上报 TaskCenter 调试案例观察",
-  description: "追加观察性 Diagnostic Observation，用于复盘根因定位过程；不参与绩效、门禁或任务验收。",
+  description: "记录根因诊断过程，不用于绩效、门禁或验收。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(), task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(),
     case_id: z.string().min(1).max(120), observed_at: z.string().datetime({ offset: true }), started_at: z.string().datetime({ offset: true }), root_cause_at: z.string().datetime({ offset: true }).optional(),
@@ -319,43 +319,43 @@ toolRegistry.register("taskcenter_task_diagnostic_report", {
 
 toolRegistry.register("taskcenter_task_completion_readiness", {
   title: "查询 TaskCenter 完成就绪度",
-  description: "返回任务是否 ready、completionClaim.allowed，以及缺失、失败或过期的证据；allowed=false 时不得宣称任务真正完成。",
+  description: "查就绪度和缺失、失败、过期证据。completionClaim.allowed=false 时不得宣称完成。",
   inputSchema: z.object({ task_id: z.string().min(1).max(200), revision: z.string().max(200).optional() }).strict(),
 }, async ({ task_id, revision }) => queryEndpoint(`/tasks/${encodeURIComponent(task_id)}/completion-readiness${revision ? `?revision=${encodeURIComponent(revision)}` : ""}`));
 
 toolRegistry.register("taskcenter_task_completion_packet", {
   title: "获取 TaskCenter Completion Packet",
-  description: "汇总任务契约、验收结果、验证证据、独立审查与完成就绪度，供可信 Context 完成流程使用。",
+  description: "为可信 Context 汇总契约、验收、验证、独立审查与就绪度。",
   inputSchema: z.object({ task_id: z.string().min(1).max(200) }).strict(),
 }, async ({ task_id }) => queryEndpoint(`/tasks/${encodeURIComponent(task_id)}/completion-packet`));
 
 toolRegistry.register("taskcenter_task_subject_update", {
   title: "更新 TaskCenter 工作对象",
-  description: "把任务当前工作对象更新为通用 SubjectReference；新对象会使旧验证、审查和验收自动过期。",
+  description: "更新 SubjectReference，原验证、审查与验收失效。",
   inputSchema: z.object({ task_id: z.string().min(1).max(200), session_id: z.string().min(1).max(200).optional(), event_id: z.string().max(200).optional(), subject_ref: subjectReference, actor: actorIdentity.optional(), occurred_at: z.string().datetime({ offset: true }).optional(), response_mode: responseMode }).strict(),
 }, async (input) => report("subject.updated", input));
 
 toolRegistry.register("taskcenter_task_export", {
   title: "导出 TaskCenter 完成包",
-  description: "以 JSON 或可读 Markdown 导出任务契约、证据、审查、验收和就绪度。",
+  description: "用 JSON 或 Markdown 导出契约、证据、审查、验收和就绪度。",
   inputSchema: z.object({ task_id: z.string().min(1).max(200), format: z.enum(["json", "markdown"]).default("json") }).strict(),
 }, async ({ task_id, format }) => format === "markdown" ? queryText(`/tasks/${encodeURIComponent(task_id)}/export?format=markdown`) : queryEndpoint(`/tasks/${encodeURIComponent(task_id)}/export?format=json`));
 
 toolRegistry.register("taskcenter_task_import_evidence", {
   title: "导入 TaskCenter 外部证据",
-  description: "导入 PR、CI、人工或其他平台产生的 Subject、Requirement、Verification、Review 事件；保留 occurred_at 与 recorded_at。",
+  description: "导入外部工作对象、验收条件、验证与审查事件，保留发生和记录时间。",
   inputSchema: z.object({ task_id: z.string().min(1).max(200), events: z.array(z.record(z.string(), z.unknown())).min(1).max(100), response_mode: responseMode }).strict(),
 }, async (input) => postCore("/tasks/import-evidence", input));
 
 toolRegistry.register("taskcenter_task_acceptance_report", {
   title: "独立上报 TaskCenter 验收",
-  description: "供已配置独立验收凭据的人工、CI、PR 或任务平台适配器上报 AcceptanceRecord；普通执行 Agent 不应配置该凭据。",
+  description: "仅授权独立验收适配器可上报。执行 Agent 不应配置验收凭据。",
   inputSchema: z.object({ task_id: z.string().min(1).max(200), event_id: z.string().max(200).optional(), outcome: z.enum(["accepted", "rejected"]), occurred_at: z.string().datetime({ offset: true }).optional(), acceptance_record: z.object({ contract_revision: z.number().int().positive().optional(), id: z.string().min(1).max(120), source: z.enum(TASK_ENUMS.acceptanceSources), actor: actorIdentity, subject_ref: subjectReference.optional(), observed_at: z.string().datetime({ offset: true }), authorization_id: z.string().max(200).optional(), evidence_refs: z.array(z.string().max(500)).max(30).optional(), reason: z.string().max(1_000).optional() }).strict(), response_mode: responseMode }).strict(),
 }, async (input) => postAcceptance(input));
 
 toolRegistry.register("taskcenter_task_query", {
   title: "查询 TaskCenter 任务",
-  description: "分页查询任务；fields 按任务字段白名单投影，并保留身份、工作区授权、状态和恢复线索。省略 fields 保持原 full/summary 行为。",
+  description: "分页查任务。优先 view=summary，用 fields 选字段，保留身份、权限、状态和恢复信息。完整证据用 full。",
   inputSchema: z.object({
     session_id: z.string().min(1).max(200).optional(),
     task_id: z.string().max(200).optional(),
@@ -388,7 +388,7 @@ toolRegistry.register("taskcenter_task_query", {
 
 toolRegistry.register("taskcenter_task_reuse_check", {
   title: "检查 TaskCenter 活跃任务复用候选",
-  description: "在创建正式任务前只读查询同一业务目标的活跃候选，返回可解释的 reuse/create_new/uncertain 建议；不会创建、合并、阻断或修改任务。",
+  description: "建任务前只读查同目标候选，建议复用、新建或待定，不阻断。",
   inputSchema: z.object({
     workspace: z.string().min(1).max(4_096),
     project_id: z.string().min(1).max(200),
@@ -403,7 +403,7 @@ toolRegistry.register("taskcenter_task_reuse_check", {
 
 toolRegistry.register("taskcenter_task_reuse_decision_report", {
   title: "记录 TaskCenter 任务复用最终选择",
-  description: "把 Advisor 建议、最终选择和 force_new_reason 写入独立 append-only 审计账本；不会修改任何任务状态或合同。",
+  description: "追加复用建议、选择与 force_new_reason 到审计账本，不改任务。",
   inputSchema: z.object({
     event_id: z.string().min(1).max(200),
     check_id: z.string().min(1).max(200),
@@ -427,7 +427,7 @@ toolRegistry.register("taskcenter_task_reuse_decision_report", {
 
 toolRegistry.register("taskcenter_task_reuse_decision_query", {
   title: "查询 TaskCenter 任务复用决策审计",
-  description: "只读查询独立的任务复用决策记录，用于 advisory 试点评估。",
+  description: "只读查询任务复用决策，用于试点评估。",
   inputSchema: z.object({
     workspace: z.string().max(4_096).optional(),
     project_id: z.string().max(200).optional(),
@@ -443,7 +443,7 @@ toolRegistry.register("taskcenter_task_reuse_decision_query", {
 
 toolRegistry.register("taskcenter_usage_report", {
   title: "查询 TaskCenter 用量报告",
-  description: "读取有界用量摘要；支持 project(路径或项目 ID)、session、task、window 组合过滤。默认 summary_only=true、top_n=10、4KB 上限；fields 选择顶层字段，超限按 cursor 显式续读。",
+  description: "按 project（路径或 ID）、session、task、window 查用量。默认 summary_only=true、top_n=10。fields 选顶层字段，超过 4KB 用 cursor 续读。",
   inputSchema: z.object({
     project: z.string().max(4096).optional(), session: z.string().max(200).optional(), task: z.string().max(200).optional(),
     window: z.enum(["5h", "24h", "7d", "lifetime"]).optional(), fields: z.array(z.string().max(100)).max(20).optional(),
@@ -453,7 +453,7 @@ toolRegistry.register("taskcenter_usage_report", {
 
 toolRegistry.register("taskcenter_response_continue", {
   title: "显式续读有界响应",
-  description: "读取 MCP 响应 continuation_cursor 的下一片 JSON 文本；usage_report 的 cursor 应通过 usage_report 续读。游标五分钟过期。",
+  description: "用 continuation_cursor 续读 JSON，五分钟过期。usage_report 自行续读。",
   inputSchema: z.object({ cursor: z.string().min(1).max(200) }).strict(),
 }, async ({ cursor }) => {
   const page = boundedResponse(null, { cursor });
@@ -500,13 +500,13 @@ toolRegistry.register("taskcenter_task_resume", {
 
 toolRegistry.register("taskcenter_session_lifecycle", {
   title: "查询 Codex Session 生命周期建议",
-  description: "返回继续、建议换 Session 或要求先交接；建议不会强行中断，且新建 Codex Session 不等于新建 TaskCenter task。",
+  description: "查询继续、换会话或交接要求。建议不强制，新会话不等于新任务。",
   inputSchema: z.object({ session_id: z.string().min(1).max(200).optional() }).strict(),
 }, async ({ session_id }) => queryEndpoint(`/session-lifecycle${session_id ? `?session_id=${encodeURIComponent(session_id)}` : ""}`));
 
 toolRegistry.register("taskcenter_governance_metrics", {
   title: "查询 TaskCenter 治理试点指标",
-  description: "读取治理试点指标；支持汇总视图、字段选择及 workflow_profile/task_class/model 分组过滤。不用于绩效或门禁。",
+  description: "查治理指标，可选摘要、字段与分组过滤。不用于绩效或门禁。",
   inputSchema: z.object({
     view: z.enum(TASK_ENUMS.responseModes).optional(),
     fields: z.array(z.string().min(1).max(80)).min(1).max(governanceMetricFields.length).optional(),
@@ -519,7 +519,7 @@ toolRegistry.register("taskcenter_governance_metrics", {
 
 toolRegistry.register("taskcenter_session_status", {
   title: "查询 TaskCenter Session 状态",
-  description: "查询当前 Session 是否已登记、执行器身份和任务数量。",
+  description: "查当前会话登记、执行器与任务数。",
   inputSchema: z.object({ session_id: z.string().min(1).max(200) }).strict(),
 }, async ({ session_id }) => {
   try {
@@ -533,7 +533,7 @@ toolRegistry.register("taskcenter_session_status", {
 
 toolRegistry.register("taskcenter_session_gate_exemption_status", {
   title: "查询当前 Session 门禁豁免",
-  description: "查询运行时绑定的当前 Codex Session 是否免除 active task 前置条件；不接受目标 Session 参数，也不修改白名单。",
+  description: "只读查当前 Codex 会话的活跃任务豁免，不接受目标 ID。",
   inputSchema: z.object({}).strict(),
 }, async (_input, extra) => {
   const context = resolveTrustedMcpSession(extra);
@@ -544,7 +544,7 @@ toolRegistry.register("taskcenter_session_gate_exemption_status", {
 
 toolRegistry.register("taskcenter_session_gate_exemption_set", {
   title: "切换当前 Session 门禁豁免",
-  description: "仅为运行时绑定的当前已登记 Codex Session 加入或退出 active task 门禁豁免；不接受目标 Session 参数，不创建任务、不批量修改，命令安全检查仍然有效。",
+  description: "只切换当前已登记 Codex 会话的活跃任务豁免。不接受目标 ID，不建任务，不豁免命令检查。",
   inputSchema: z.object({ enabled: z.boolean() }).strict(),
 }, async ({ enabled }, extra) => {
   const context = resolveTrustedMcpSession(extra);
@@ -555,13 +555,13 @@ toolRegistry.register("taskcenter_session_gate_exemption_set", {
 
 toolRegistry.register("taskcenter_scheduled_readonly_scan_exemption_status", {
   title: "查询 scheduled_readonly 扫描豁免",
-  description: "查询当前 scheduled_readonly Session 是否已扩大到确定性项目只读扫描。session_id 必须是当前 Hook payload 中的真实 Session，Hook 会拒绝跨 Session 调用。",
+  description: "查计划只读扫描范围。session_id 只允许当前 Hook 真实会话。",
   inputSchema: z.object({ session_id: z.string().uuid() }).strict(),
 }, async ({ session_id: sessionId }) => postLocal("/scheduled-readonly-scan-exemption/status", { session_id: sessionId, response_mode: "full" }));
 
 toolRegistry.register("taskcenter_scheduled_readonly_scan_exemption_set", {
   title: "切换 scheduled_readonly 扫描豁免",
-  description: "仅为当前 Hook payload 绑定的 scheduled_readonly Session 开启或关闭确定性项目只读扫描；Hook 会拒绝跨 Session 调用，且不授予写入、网络、脚本、管道、复合命令或跨项目能力。",
+  description: "仅切换当前 Hook 绑定的计划只读扫描。禁止跨会话、跨项目、写入、联网、脚本、管道或复合命令。",
   inputSchema: z.object({ session_id: z.string().uuid(), enabled: z.boolean() }).strict(),
 }, async ({ session_id: sessionId, enabled }) => postLocal("/scheduled-readonly-scan-exemption/set", { session_id: sessionId, enabled, response_mode: "full" }));
 

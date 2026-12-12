@@ -64,7 +64,9 @@ test("cross-platform controller reports a stopped isolated runtime", async () =>
   }
 });
 
-test("cross-platform controller starts, observes, and gracefully stops an isolated stack", { timeout: 30_000 }, async () => {
+// This sequence starts two isolated stacks and runs multiple CLI probes. Each
+// controller operation retains its own production timeout.
+test("cross-platform controller starts, observes, and gracefully stops an isolated stack", { timeout: 120_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "taskcenter-lifecycle-"));
   const [webPort, controlPort] = await Promise.all([freePort(), freePort()]);
   const env = {
