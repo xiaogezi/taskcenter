@@ -88,12 +88,12 @@ export function agyExplorationAllowed(command, sessionId, options = {}) {
     && !["session_id", "turn_id", "task_id"].some(key => Object.hasOwn(input, key)));
 }
 
-export const jevRerankArtifacts = {
+const jevRerankArtifacts = {
   "jev-rerank": "4f478a3fa6e050bd358587923dfe94f4ea2f4c355b0db683bca58a0a4a165142",
   "jev_rerank.py": "1982c4214321df3260bad1922befef23e38fd64f12c333ebf4aec59d8c5bbf13",
 };
 
-export function trustedRerankEntry(entry, { home = homedir(), env = process.env, artifacts = jevRerankArtifacts, onMismatch } = {}) {
+function trustedRerankEntry(entry, { home = homedir(), env = process.env, artifacts = jevRerankArtifacts, onMismatch } = {}) {
   if (env.PYTHONSTARTUP || env.PYTHONPATH || env.PYTHONHOME) return null;
   const root = join(home, "Documents/project/jev-rerank");
   const installed = join(root, "jev-rerank");
