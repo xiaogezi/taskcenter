@@ -529,13 +529,14 @@ export function switchTasks(sessionId, taskId, switchId) {
   const owner = owners(canonicalSessionId(sessionId));
   return hydrated(projection.rows(`${owner.sql} OR id=? OR previous=? OR json_extract(payload,'$.sessionSwitchId')=?
     OR EXISTS(SELECT 1 FROM json_each(payload,'$.sessionHistory') WHERE value=?)`,
-    [...owner.ids, taskId || "", taskId || "", switchId || null, sessionId || ""]));
+    [...owner.ids, taskId || null, taskId || null, switchId || null, sessionId || ""]));
 }
 
 function relatedTasks(input, raw) {
   if (!projection) return raw ? readLedger().filter(task => task.status !== "removed") : loadTasks();
   if (input.session_switch_id) return switchTasks(input.session_id, input.task_id, input.session_switch_id);
-  const id = String(input.task_id || "");
+  // Empty previous means no predecessor. It must never match an auto-ID request.
+  const id = input.task_id ? String(input.task_id) : null;
   const ownerId = input.session_id || projection.rows("id=?", [id])[0]?.sessionId;
   const owner = owners(canonicalSessionId(ownerId));
   const rows = projection.rows(`id=? OR previous=? OR (${owner.sql} AND ((archived=0 AND status IN ('planned','in_progress','blocked')) OR (context=? AND context<>'')))`,

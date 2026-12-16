@@ -8,6 +8,7 @@ test("current-session selection matches full projection and sees updates immedia
   const root = await mkdtemp(join(tmpdir(), "session-task-selection-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   process.env.TASKCENTER_TASK_LEDGER_PATH = join(root, "ledger.json");
+  process.env.TASKCENTER_TASK_EVENTS_PATH = join(root, "task-events.jsonl");
   process.env.TASKCENTER_SESSION_MERGES_PATH = join(root, "merges.json");
   const { loadVisibleTasks, loadVisibleSessionTasks, loadTaskById } = await import("../scripts/task-ledger.mjs");
   const seed = (id, sessionId, extra = {}) => ({ id, sessionId, status: "done_claimed", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", acceptanceCriteria: ["one"], ...extra });

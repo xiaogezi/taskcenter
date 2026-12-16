@@ -20,7 +20,7 @@ import { appendReleaseEvent, loadReleaseEvents, summarizeReleaseEvents } from ".
 import { pruneReleases } from "./release-retention.mjs";
 import { installReleaseDependencies, runDependencyInstall, verifyReleaseBudget } from "./release-dependencies.mjs";
 import { verifyProduction } from "./verify-production.mjs";
-import { buildReleaseEnvironment, resolveManagedProcessState, resolveStartupRelease, resolveStopTarget } from "./release-runtime.mjs";
+import { buildReleaseEnvironment, pendingRelease, publishRelease, resolveManagedProcessState, resolveStartupRelease, resolveStopTarget } from "./release-runtime.mjs";
 import { readServicePaths } from "./service-paths.mjs";
 import { resolveSpawnCommand } from "./platform-command.mjs";
 import { isProcessTreeAlive, terminateProcessTree } from "./process-tree.mjs";
@@ -77,6 +77,8 @@ async function startService(options = {}) {
   if (await healthCheck()) {
     if (options.requireVacant) throw new Error("启动已阻止：出现非本次启动的健康实例，不接管或覆盖。");
     requireHealthyOwner();
+    const pending = pendingRelease(activeReleasePath, releasesDir, readManagedProcess() ?? null);
+    if (pending) publishRelease(activeReleasePath, pending);
     await openDashboard();
     console.log("TaskCenter 已在运行：http://localhost:3000");
     return;
@@ -93,8 +95,9 @@ async function startService(options = {}) {
     throw new Error(`启动失败：端口 ${occupied.join("、")} 仍被占用。已保留进程记录，未终止未知进程；请核对监听者身份。`);
   }
 
-  const startup = options.release
-    ? { mode: "release", release: options.release }
+  const pending = options.release ? null : pendingRelease(activeReleasePath, releasesDir);
+  const startup = options.release || pending
+    ? { mode: "release", release: options.release || pending }
     : resolveStartupRelease(readJson(activeReleasePath), {
       allowLegacyDev: process.env.TASKCENTER_ALLOW_LEGACY_DEV_START === "1",
       projectRoot,
@@ -148,7 +151,7 @@ async function startService(options = {}) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     if (await healthCheck()) {
       assertExpectedServiceIdentity(launchedIdentity, readManagedProcess(), "startup health");
-      if (startup.mode === "bootstrap") writeJson(activeReleasePath, release);
+      if (startup.mode === "bootstrap" || pending) publishRelease(activeReleasePath, release);
       await openDashboard();
       console.log("TaskCenter 启动成功：http://localhost:3000");
       return;
@@ -222,6 +225,7 @@ async function stopService(options = {}) {
 }
 
 async function deployService() {
+  if (pendingRelease(activeReleasePath, releasesDir)) throw Error("切换中断，请先运行 service:start 核验恢复。");
   const deploymentId = `release-${randomUUID()}`;
   const startedAtMs = Date.now();
   const original = readManagedProcess();
@@ -289,10 +293,14 @@ async function deployService() {
         await requireOriginalService(original, "cutover");
         await stopService({ authorized: true, expected: original });
       },
-      startCandidate: () => startService({ release, requireVacant: true, onLaunched: state => { launchedCandidate = state; } }),
+      startCandidate: () => {
+        publishRelease(activeReleasePath, previousRelease, release);
+        return startService({ release, requireVacant: true, onLaunched: state => { launchedCandidate = state; } });
+      },
       assertCandidateHealthy: async () => {
         if (!(await healthCheck())) throw new Error("新版本未通过稳定端口健康检查");
         assertExpectedServiceIdentity(launchedCandidate, readManagedProcess(), "candidate health");
+        publishRelease(activeReleasePath, release);
       },
       restoreOriginal: () => restoreOwnedCandidate({
         candidate: launchedCandidate,
@@ -309,12 +317,11 @@ async function deployService() {
             const recovery = spawn(process.execPath, [migrationScript, resolve(projectRoot, "data/task-events.jsonl"), "--recover-legacy"], { stdio: "inherit" });
             await childResult(recovery, "旧版本事件存储恢复");
           }
+          publishRelease(activeReleasePath, previousRelease);
           await startService({ release: previousRelease, requireVacant: true });
-          writeJson(activeReleasePath, previousRelease);
         },
       }),
   });
-  writeJson(activeReleasePath, release);
   record("deployment", "succeeded", { durationMs: Date.now() - startedAtMs });
   console.log(`TaskCenter 已部署不可变版本 ${revision.slice(0, 12)}。`);
   } catch (error) {
@@ -332,6 +339,7 @@ async function deployService() {
 }
 
 async function cleanupReleases({ dryRun = false } = {}) {
+  if (pendingRelease(activeReleasePath, releasesDir)) throw Error("切换中断，保留候选版本。");
   const original = readManagedProcess();
   const active = readJson(activeReleasePath);
   if (!original || !active || original.revision !== active.revision || original.sourceRoot !== active.sourceRoot) {

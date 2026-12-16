@@ -1,4 +1,33 @@
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+
+// The launcher lock serializes publishers. Keep the client-facing pointer
+// intact until the candidate has passed the stable-port identity checks.
+export function publishRelease(path, active, pending) {
+  const tmp = path + ".tmp";
+  writeFileSync(tmp, JSON.stringify({ ...active, pending }, null, 2) + "\n", { mode: 0o600, flush: true });
+  renameSync(tmp, path);
+  if (process.platform === "win32") return;
+  const dir = openSync(dirname(path), "r");
+  try { fsyncSync(dir); } finally { closeSync(dir); }
+}
+
+export function pendingRelease(path, releasesDir, owner) {
+  let active;
+  try { active = JSON.parse(readFileSync(path, "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  if (!Object.hasOwn(active, "pending")) return null;
+  const target = active.pending;
+  if (!/^[a-f0-9]{40}$/.test(target?.revision) || target.releaseId !== target.revision.slice(0, 12)
+    || target.sourceRoot !== resolve(releasesDir, target.releaseId) || target.webMode !== "start")
+    throw Error("INVALID_PENDING_RELEASE");
+  const marker = JSON.parse(readFileSync(join(target.sourceRoot, ".taskcenter-release.json"), "utf8"));
+  if (marker.schemaVersion !== "taskcenter-release/v1" || marker.revision !== target.revision
+    || marker.releaseId !== target.releaseId || (owner !== undefined &&
+      (owner?.revision !== target.revision || owner?.sourceRoot !== target.sourceRoot)))
+    throw Error("PENDING_RELEASE_MISMATCH");
+  return target;
+}
 
 export function buildReleaseEnvironment(config, options = {}) {
   const controllerRoot = resolve(options.controllerRoot || process.cwd());

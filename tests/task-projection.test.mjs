@@ -41,11 +41,46 @@ test("projection preserves history, aliases, ownership, idempotency and rollback
   assert.deepEqual(loadTaskById("fresh").evidence, ["local"]);
   assert.equal(readFileSync(ledger, "utf8"), original);
   assert.equal(store.db.prepare("SELECT count(*) AS n FROM task_current").get().n, 151);
+  // An unrelated archived payload must never be decoded during auto-ID creation.
+  store.db.exec("INSERT INTO task_current(id,previous,archived,payload) VALUES('sentinel','',1,'invalid')");
+  const auto = { ...create, task_id: undefined, session_id: "other", event_id: "auto" };
+  const created = recordTaskEvent(auto);
+  assert.ok(created.task.id);
+  const replay = recordTaskEvent(auto);
+  assert.equal(replay.idempotent, true);
+  assert.equal(replay.task.id, created.task.id);
+  store.db.exec("DELETE FROM task_current WHERE id='sentinel'");
   migrateProjection(source, ledger, true);
   assert.equal(openProjection(source), null);
   const restored = JSON.parse(readFileSync(ledger));
   assert.deepEqual(restored.slice(0, 150), tasks);
-  assert.deepEqual(restored.at(-1).evidence, ["local"]);
+  assert.deepEqual(restored[150].evidence, ["local"]);
+  migrateProjection(source, ledger);
+  assert.equal(openProjection(source).rows().length, 152);
+});
+
+test("old storage marker cannot overwrite newer task state or authorize rollback", t => {
+  const { source, ledger, store } = fixture(t);
+  const marker = source + ".storage.json";
+  const old = readFileSync(marker);
+  writeFileSync(ledger, '[{"id":"old"}]');
+  migrateProjection(source, ledger);
+  openProjection(source).update([{ id: "new" }]);
+  writeFileSync(marker, old);
+  for (const rollback of [false, true]) {
+    assert.throws(() => migrateProjection(source, ledger, rollback), /PROJECTION_MARKER/);
+  }
+  assert.equal(store.db.prepare("SELECT count(*) AS n FROM task_current").get().n, 2);
+  rmSync(marker);
+  assert.throws(() => migrateProjection(source, ledger, true), /PROJECTION_MARKER_MISSING/);
+  const before = process.env.TASKCENTER_PROJECTION_REQUIRED;
+  try {
+    process.env.TASKCENTER_PROJECTION_REQUIRED = "1";
+    assert.throws(() => openProjection(source), /PROJECTION_MARKER_MISSING/);
+  } finally {
+    if (before === undefined) delete process.env.TASKCENTER_PROJECTION_REQUIRED;
+    else process.env.TASKCENTER_PROJECTION_REQUIRED = before;
+  }
 });
 
 test("journal fsync before SQLite failure recovers once, incomplete suffix refuses recovery", t => {

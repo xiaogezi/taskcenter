@@ -54,16 +54,30 @@ function recover(store) {
   });
 }
 
+// Check before event migration can replace an existing database.
+export function guardProjectionMarker(source) {
+  const { marker, database } = storePaths(source);
+  if (existsSync(marker) || !existsSync(database)) return;
+  const db = new DatabaseSync(database, { readOnly: true });
+  try {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_current'").get())
+      throw Error("TASK_PROJECTION_MARKER_MISSING");
+  } finally { db.close(); }
+}
+
 // Called with the old writer stopped, before any children are launched.
 export function migrateProjection(source, ledger, rollback = false) {
   const marker = storePaths(source).marker;
+  guardProjectionMarker(source);
   if (!existsSync(marker) && rollback) return;
   const config = JSON.parse(readFileSync(marker, "utf8"));
   const store = eventStore(source);
   const { db } = store;
+  const version = store.meta("projection_version");
   if (config.projection === 1) {
-    if (store.meta("projection_version") !== "1") throw Error("TASK_PROJECTION_MISSING");
+    if (version !== "1" && version !== "importing") throw Error("TASK_PROJECTION_MISSING");
     db.prepare("SELECT id FROM task_current LIMIT 1").get();
+    if (version === "importing") store.setMeta("projection_version", 1);
     recover(store);
     if (!rollback) return;
     publish(ledger, fd => {
@@ -78,8 +92,11 @@ export function migrateProjection(source, ledger, rollback = false) {
     });
     delete config.projection;
   } else {
-    if (rollback) return;
     if (config.projection !== undefined) throw Error("TASK_PROJECTION_VERSION");
+    const existing = db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_current'").get();
+    if (((existing || version !== undefined) && !["rolled_back", "importing"].includes(version))
+      || store.meta("projection_pending")) throw Error("TASK_PROJECTION_MARKER_MISMATCH");
+    if (rollback) return;
     if (!existsSync(ledger) && db.prepare("SELECT 1 FROM events WHERE type='task.create' LIMIT 1").get())
       throw Error("TASK_LEDGER_RECOVERY_REQUIRED");
     const tasks = existsSync(ledger) ? JSON.parse(readFileSync(ledger, "utf8")) : [];
@@ -100,18 +117,20 @@ export function migrateProjection(source, ledger, rollback = false) {
         if (JSON.stringify(tasks[i++]) !== payload) throw Error("TASK_PROJECTION_MISMATCH");
       }
       if (i !== tasks.length) throw Error("TASK_PROJECTION_COUNT");
-      store.setMeta("projection_version", 1);
+      store.setMeta("projection_version", "importing");
       store.setMeta("projection_pending", "");
     });
     config.projection = 1;
   }
   publish(marker, fd => writeFileSync(fd, JSON.stringify(config) + "\n"));
+  store.setMeta("projection_version", rollback ? "rolled_back" : 1);
 }
 
 export function openProjection(source) {
   const marker = storePaths(source).marker;
-  if (!existsSync(marker)) return null;
-  const version = JSON.parse(readFileSync(marker, "utf8")).projection;
+  const version = existsSync(marker) ? JSON.parse(readFileSync(marker, "utf8")).projection : undefined;
+  if (version === undefined && process.env.TASKCENTER_PROJECTION_REQUIRED === "1")
+    throw Error("TASK_PROJECTION_MARKER_MISSING");
   if (version === undefined) return null;
   if (version !== 1) throw Error("TASK_PROJECTION_VERSION");
   // Hook processes import registry helpers too. They must not open a writer

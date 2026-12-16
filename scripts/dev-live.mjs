@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vinextInvocation } from "./vinext-cli.mjs";
 import { createRuntimeLogger } from "./runtime-logger-loader.mjs";
-import { migrateProjection } from "./task-projection.mjs";
+import { guardProjectionMarker, migrateProjection } from "./task-projection.mjs";
 import { migrateTaskEvents } from "./task-event-migration.mjs";
 
 const projectRoot = resolve(process.env.TASKCENTER_SOURCE_ROOT || fileURLToPath(new URL("..", import.meta.url)));
@@ -15,8 +15,10 @@ const stopPath = resolve(runtimeDir, "web-stop.json");
 const childrenPath = resolve(runtimeDir, "web-children.json");
 if (process.env.TASKCENTER_EVENT_STORAGE === "sqlite-v1") {
   const source = resolve(process.env.TASKCENTER_TASK_EVENTS_PATH || resolve(projectRoot, "data/task-events.jsonl"));
+  guardProjectionMarker(source);
   migrateTaskEvents(source);
   migrateProjection(source, resolve(process.env.TASKCENTER_TASK_LEDGER_PATH || resolve(projectRoot, "data/task-ledger.json")));
+  process.env.TASKCENTER_PROJECTION_REQUIRED = "1";
 }
 const runtimeLogger = await createRuntimeLogger(resolve(process.env.TASKCENTER_LOG_DIR || resolve(projectRoot, ".local/logs"), "runtime"));
 const launchToken = process.env.TASKCENTER_LAUNCH_TOKEN || "";

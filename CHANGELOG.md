@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 自动分配任务 ID 时跳过无关历史任务。存储标记与任务库冲突时停止导入，防止旧快照覆盖新状态。受控部署中断后，`service:start` 核验待切换版本再恢复。
+
 - 修复任务历史增长时控制服务可能耗尽堆内存并反复重启的问题。受控实例按任务更新 SQLite 当前状态，任务列表支持流式读取，后台对账独立运行。首次切换会导入 JSON 账本，回退旧版本前须导出最新状态，详见[存储与恢复](docs/task-retention-recovery.md)。
 
 - MCP 任务查询新增任务字段白名单投影，治理指标支持摘要与分组过滤；续读按完整 JSON UTF-8 响应预算生成，保留 Unicode 边界和重复游标幂等性。同轮同类拒绝精简提示，保留语法与参数诊断和恢复指引，支持同工作区根目录与分支联合只读查询，保持 `scheduled_readonly` 单独校验。

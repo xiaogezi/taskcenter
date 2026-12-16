@@ -2,8 +2,35 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import test from "node:test";
 
-import { buildReleaseEnvironment, resolveManagedProcessState, resolveStartupRelease, resolveStopTarget } from "../scripts/release-runtime.mjs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { buildReleaseEnvironment, pendingRelease, publishRelease, resolveManagedProcessState, resolveStartupRelease, resolveStopTarget } from "../scripts/release-runtime.mjs";
 import { isProcessTreeAlive, terminateProcessTree } from "../scripts/process-tree.mjs";
+
+test("interrupted cutover preserves the verified target until promotion or rollback", t => {
+  const root = mkdtempSync(join(tmpdir(), "release-intent-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "active-release.json");
+  const release = c => ({ revision: c.repeat(40), releaseId: c.repeat(12),
+    sourceRoot: join(root, c.repeat(12)), webMode: "start" });
+  const old = release("a"), next = release("b");
+  mkdirSync(next.sourceRoot);
+  const marker = join(next.sourceRoot, ".taskcenter-release.json");
+  writeFileSync(marker, JSON.stringify({ schemaVersion: "taskcenter-release/v1", ...next }));
+  publishRelease(path, old, next);
+  assert.equal(JSON.parse(readFileSync(path)).revision, old.revision);
+  assert.deepEqual(pendingRelease(path, root), next);
+  assert.throws(() => pendingRelease(path, root, old), /PENDING_RELEASE_MISMATCH/);
+  assert.deepEqual(pendingRelease(path, root, next), next);
+  publishRelease(path, next);
+  assert.equal(pendingRelease(path, root), null);
+  publishRelease(path, old, next);
+  writeFileSync(marker, "{}");
+  assert.throws(() => pendingRelease(path, root), /PENDING_RELEASE_MISMATCH/);
+  publishRelease(path, old);
+  assert.deepEqual(JSON.parse(readFileSync(path)), old);
+});
 
 test("正式 release 从不可变源码运行但继续绑定正式数据目录", () => {
   const environment = buildReleaseEnvironment({
