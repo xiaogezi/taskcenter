@@ -1,5 +1,6 @@
 import { appendRotatingAudit } from "./rotating-audit.mjs";
 import { eventFingerprint, idempotentEventFields } from "./task-event-identity.mjs";
+import { openProjection } from "./task-projection.mjs";
 import { eventStore } from "./task-event-store.mjs";
 import { autoAcceptanceEvent, readAcceptancePolicy } from "./acceptance-policy.mjs";
 import { autoArchiveReason } from "./task-auto-archive.mjs";
@@ -37,6 +38,55 @@ export const sessionMergesPath = resolve(process.env.TASKCENTER_SESSION_MERGES_P
 const statuses = new Set(["planned", "in_progress", "blocked", "done_claimed", "verified", "cancelled", "removed"]);
 const demoPattern = /^ui-demo-/;
 const contextShadowPattern = /^context-[0-9a-f]{24}$/;
+const projection = openProjection(taskEventsPath);
+
+function owners(id, merges = loadSessionMerges()) {
+  const ids = [id, ...Object.keys(merges).filter(key => merges[key] === id)];
+  return { sql: `session IN (${ids.map(() => "?").join(",")})`, ids };
+}
+
+function hydrated(rows) {
+  const merges = loadSessionMerges();
+  return rows.filter(t => t.status !== "removed").map(t => hydrateTask(t, resolveSessionAlias(t.sessionId, merges)));
+}
+
+export function ledgerReadable() {
+  if (!projection) return existsSync(taskLedgerPath);
+  projection.assertReady();
+  return true;
+}
+
+export function taskPage({ sessionId, status, archived, limit, offset }) {
+  if (!projection) return null;
+  const filters = ["status <> 'removed'"], args = [];
+  if (!archived) filters.push("archived=0");
+  if (status) { filters.push("status=?"); args.push(status); }
+  if (sessionId) {
+    if (canonicalSessionId(sessionId) !== sessionId) return { page: [], total: 0 };
+    const owner = owners(sessionId);
+    filters.push(owner.sql);
+    args.push(...owner.ids);
+  }
+  const where = filters.join(" AND ");
+  return { total: projection.count(where, args),
+    page: hydrated(projection.rows(where, [...args, limit, offset], "ORDER BY rowid DESC LIMIT ? OFFSET ?")) };
+}
+
+export function* unarchivedTasks() {
+  if (!projection) { yield* loadTasks().filter(t => !t.archivedAt); return; }
+  let cursor = 0;
+  while (true) {
+    const batch = projection.batch(cursor);
+    if (!batch.length) return;
+    cursor = batch.at(-1).rowid;
+    yield* hydrated(batch.map(row => JSON.parse(row.payload)));
+  }
+}
+
+function byContext(id) {
+  return projection ? hydrated(projection.rows("context=?", [id])) : loadTasks().filter(task => task.contextTaskId === id);
+}
+
 let ledgerCache = null;
 let normalizedTasksCache = null;
 let sessionRegistryCache = null;
@@ -44,6 +94,7 @@ let switchEventsCache = null;
 export { taskTimeState, STALE_TASK_MS };
 
 export function loadTasks() {
+  if (projection) return hydrated(projection.rows());
   const source = readLedger();
   if (normalizedTasksCache?.source === source) return normalizedTasksCache.tasks.map((task) => withTaskPhaseTiming(withCompletionState(task)));
   const merges = loadSessionMerges();
@@ -61,19 +112,19 @@ function normalizeDueAtSemantics(task) {
 }
 
 export function taskCompletionReadiness(taskId, revision = "") {
-  const task = loadTasks().find((item) => item.id === taskId);
+  const task = loadTaskById(taskId);
   if (!task) throw new TaskLedgerError(404, "任务不存在。");
   return computeCompletionReadiness(task, revision || task.currentSubject || task.currentRevision || null);
 }
 
 export function taskCompletionPacket(taskId) {
-  const task = loadTasks().find((item) => item.id === taskId);
+  const task = loadTaskById(taskId);
   if (!task) throw new TaskLedgerError(404, "任务不存在。");
   return buildCompletionPacket(task);
 }
 
 export function taskPhaseReport(taskId, asOf = "") {
-  const task = loadTasks().find((item) => item.id === taskId);
+  const task = loadTaskById(taskId);
   if (!task) throw new TaskLedgerError(404, "任务不存在。");
   if (asOf !== "" && asOf !== undefined && asOf !== null) {
     const parsed = asOf instanceof Date ? asOf.getTime() : Date.parse(asOf);
@@ -83,7 +134,7 @@ export function taskPhaseReport(taskId, asOf = "") {
 }
 
 function contextCompletionTask(contextTaskId, taskCenterTaskId = "") {
-  const candidates = loadTasks().filter((task) => task.contextTaskId === contextTaskId);
+  const candidates = byContext(contextTaskId);
   if (taskCenterTaskId) {
     const exact = candidates.find((task) => task.id === taskCenterTaskId);
     if (!exact) throw new TaskLedgerError(404, "TaskCenter task 与 context_task_id 不匹配。");
@@ -102,7 +153,7 @@ function contextCompletionTask(contextTaskId, taskCenterTaskId = "") {
 }
 
 export function taskExport(taskId, format = "json") {
-  const task = loadTasks().find((item) => item.id === taskId);
+  const task = loadTaskById(taskId);
   if (!task) throw new TaskLedgerError(404, "任务不存在。");
   const auditSummary = taskAuditSummary(taskId);
   const estimateCalibration = taskEstimateCalibration(task);
@@ -158,13 +209,13 @@ export function isContextShadowTask(taskOrId) {
 
 export function taskSessionAgent(task) {
   return task.agent && task.agent !== "unknown" ? task.agent
-    : loadSessionRegistry()[canonicalSessionId(task.sessionId)]?.agent || "unknown";
+    : registeredSession(canonicalSessionId(task.sessionId))?.agent || "unknown";
 }
 
 export function inactiveOwnerArchiveReady(task, terminal, now = Date.now()) {
   if (!["planned", "in_progress"].includes(task.status) || task.cliRuns?.some(run => run.status === "active")
     || task.runs?.some(run => !run.ended_at)) return false;
-  const source = loadSessionRegistry()[canonicalSessionId(task.sessionId)];
+  const source = registeredSession(canonicalSessionId(task.sessionId));
   const quietSince = Math.max(Date.parse(task.updatedAt || task.createdAt), Date.parse(source?.lastSeenAt || task.createdAt));
   if (!Number.isFinite(quietSince) || now - quietSince < 300_000) return false;
   const prior = task.executionReconciliation;
@@ -173,22 +224,34 @@ export function inactiveOwnerArchiveReady(task, terminal, now = Date.now()) {
     && ["legacy_run_missing", "owner_inactive"].includes(prior?.basis));
 }
 
+export function* visibleTaskSnapshot() {
+  if (!projection) { yield* loadVisibleTasks().reverse(); return; }
+  const merges = loadSessionMerges();
+  for (const task of projection.snapshot()) {
+    if (task.status !== "removed" && !isContextShadowTask(task)) yield hydrateTask(task, resolveSessionAlias(task.sessionId, merges));
+  }
+}
+
 export function loadVisibleTasks() {
-  return loadTasks().filter((task) => !task.archivedAt && !isContextShadowTask(task));
+  return Array.from(unarchivedTasks()).filter(task => !isContextShadowTask(task));
 }
 
 // Gate requests need one Session; hydrate completion/timing only after selecting it.
 export function loadVisibleSessionTasks(sessionId, { exact = false } = {}) {
   const merges = exact ? {} : loadSessionMerges();
   const canonical = exact ? sessionId : resolveSessionAlias(sessionId, merges);
-  return readLedger()
+  projection?.assertReady();
+  const owner = owners(canonical, merges);
+  return (projection ? projection.rows(owner.sql + " AND archived=0", owner.ids) : readLedger())
     .filter(task => task.status !== "removed" && !task.archivedAt && !isContextShadowTask(task)
       && (exact ? task.sessionId : resolveSessionAlias(task.sessionId, merges)) === canonical)
     .map(task => hydrateTask(task, canonical));
 }
 
 export function loadTaskById(taskId) {
-  const task = readLedger().find(task => task.id === taskId && task.status !== "removed");
+  if (typeof taskId !== "string" || !taskId) return null;
+  const task = projection ? projection.rows("id=? AND status<>'removed'", [taskId])[0]
+    : readLedger().find(task => task.id === taskId && task.status !== "removed");
   return task ? hydrateTask(task, canonicalSessionId(task.sessionId)) : null;
 }
 
@@ -197,7 +260,7 @@ function hydrateTask(task, sessionId) {
 }
 
 export function isLocalTaskId(taskId) {
-  return Boolean(taskId && readLedger().some(task => task.id === taskId));
+  return Boolean(taskId && (projection ? projection.count("id=?", [taskId]) : readLedger().some(task => task.id === taskId)));
 }
 
 export function loadSessionMerges() {
@@ -227,12 +290,20 @@ export function isProjectContextClientSessionId(sessionId) {
 }
 
 export function loadSessionRegistry() {
+  return { ...registrySnapshot() };
+}
+
+export function registeredSession(id) {
+  return registrySnapshot()[id];
+}
+
+function registrySnapshot() {
   const registryIdentity = fileIdentity(sessionRegistryPath);
   const mergesIdentity = fileIdentity(sessionMergesPath);
   const baseIdentity = `${registryIdentity}:${mergesIdentity}`;
   if (sessionRegistryCache?.baseIdentity === baseIdentity
     && (!sessionRegistryCache.useLegacyEvents || sessionRegistryCache.eventsIdentity === fileIdentity(taskEventsPath))) {
-    return { ...sessionRegistryCache.value };
+    return sessionRegistryCache.value;
   }
   let registry = {};
   if (existsSync(sessionRegistryPath)) {
@@ -278,7 +349,7 @@ export function loadSessionRegistry() {
     normalized[canonical] = { ...entry, sessionId: canonical };
   }
   sessionRegistryCache = { baseIdentity, useLegacyEvents, eventsIdentity, value: normalized };
-  return { ...normalized };
+  return normalized;
 }
 
 function fileIdentity(path) {
@@ -391,27 +462,31 @@ function persistSessionRegistry(registry) {
   sessionRegistryCache = null;
 }
 
-export function reconcileTasks(availableSessionIds) {
+export function reconcileTasks(availableSessionIds, ids) {
+  const merges = loadSessionMerges();
   const available = new Set([...availableSessionIds]
     .filter((id) => typeof id === "string" && id)
-    .map(canonicalSessionId));
-  const registered = new Set(Object.keys(loadSessionRegistry()).map(canonicalSessionId));
-  const tasks = readLedger();
-  const stale = tasks.filter((task) => {
+    .map(id => resolveSessionAlias(id, merges)));
+  const registered = new Set(Object.keys(registrySnapshot()));
+  projection?.assertReady();
+  const tasks = projection ? projection.owners(ids) : readLedger();
+  const staleOwners = tasks.filter((task) => {
     if (task.status === "removed" || task.archivedAt || task.sessionReleased) return false;
-    const sessionId = canonicalSessionId(task.sessionId);
+    const sessionId = resolveSessionAlias(task.sessionId, merges);
     if (!sessionId) return false;
     return !task.sessionDetachedAt && !available.has(sessionId) && !registered.has(sessionId);
   });
-  if (!stale.length) return [];
+  if (!staleOwners.length) return [];
+  const stale = projection ? staleOwners.map(t => projection.rows("id=?", [t.id])[0]) : staleOwners;
   const now = new Date().toISOString();
   const staleIds = new Set(stale.map((task) => task.id));
   // 任务不随会话消失而失去归属：收口 Run（session_detached）并标记会话脱离，保留任务与未决事项；
   // 不自动判定完成/失败，也不允许安全接管；removed 仅保留给显式移除操作。
-  const nextTasks = tasks.map((task) => staleIds.has(task.id)
+  const nextTasks = (projection ? stale : tasks).map((task) => staleIds.has(task.id)
     ? withDetachedRun(task, now)
     : task);
-  persistTasks(nextTasks);
+  if (projection) projection.update(nextTasks);
+  else persistTasks(nextTasks);
   mkdirSync(dirname(taskReconcilePath), { recursive: true });
   appendRotatingAudit(taskReconcilePath, {
     type: "task.reconcile",
@@ -449,23 +524,41 @@ function readLedger() {
   }
 }
 
+export function switchTasks(sessionId, taskId, switchId) {
+  if (!projection) return loadTasks();
+  const owner = owners(canonicalSessionId(sessionId));
+  return hydrated(projection.rows(`${owner.sql} OR id=? OR previous=? OR json_extract(payload,'$.sessionSwitchId')=?
+    OR EXISTS(SELECT 1 FROM json_each(payload,'$.sessionHistory') WHERE value=?)`,
+    [...owner.ids, taskId || "", taskId || "", switchId || null, sessionId || ""]));
+}
+
+function relatedTasks(input, raw) {
+  if (!projection) return raw ? readLedger().filter(task => task.status !== "removed") : loadTasks();
+  if (input.session_switch_id) return switchTasks(input.session_id, input.task_id, input.session_switch_id);
+  const id = String(input.task_id || "");
+  const ownerId = input.session_id || projection.rows("id=?", [id])[0]?.sessionId;
+  const owner = owners(canonicalSessionId(ownerId));
+  const rows = projection.rows(`id=? OR previous=? OR (${owner.sql} AND ((archived=0 AND status IN ('planned','in_progress','blocked')) OR (context=? AND context<>'')))`,
+    [id, id, ...owner.ids, input.context_task_id || ""]).filter(t => t.status !== "removed");
+  return raw ? rows : hydrated(rows);
+}
+
 export function recordTaskEvent(input, options = {}) {
+  projection?.assertReady();
   if (input?.type === "task.execution_reconciled" && options.internalReconciliation !== true) throw new TaskLedgerError(403, "执行对账事件仅允许内部确定性对账器写入。");
   if (["bug", "bug_merge", "bug_acceptance"].some(field => Object.hasOwn(input || {}, field))) throw new TaskLedgerError(400, "RETIRED_BUG_WORKFLOW：Bug 闭环字段已退休，不接受新写入。");
   // Tool telemetry needs the target's full projection, but must not hydrate or
   // rewrite unrelated tasks' derived state on every gated command.
   const toolEvent = input?.type === "tool.call";
   const registrationOnly = input?.type === "session.register" && !input.task_id;
-  const tasks = registrationOnly ? [] : toolEvent
-    ? readLedger().filter(task => task.status !== "removed")
-    : loadTasks();
+  const tasks = registrationOnly ? [] : relatedTasks(input, toolEvent);
   const selected = input?.task_id ? tasks.find((task) => task.id === String(input.task_id)) : null;
   const current = toolEvent && selected ? hydrateTask(selected, canonicalSessionId(selected.sessionId)) : selected;
   let event;
   try { event = normalizeEvent(input, current); }
   catch (error) { if (Number.isInteger(error.statusCode)) throw new TaskLedgerError(error.statusCode, error.message); throw error; }
   if (event.type === "task.resume" && !options.authorizedResume) throw new TaskLedgerError(403, "task.resume 只能通过已校验的 Session 恢复入口。");
-  const sessionRegistry = loadSessionRegistry();
+  const sessionRegistry = registrySnapshot();
   const eventSessionId = canonicalSessionId(event.session_id);
   const isRegistered = Boolean(eventSessionId && sessionRegistry[eventSessionId]);
 
@@ -486,7 +579,7 @@ export function recordTaskEvent(input, options = {}) {
     throw new TaskLedgerError(409, "当前 Session 尚未登记，请先调用 taskcenter_session_register。");
   }
   const processed = loadProcessedEventIds();
-  if (event.type === "task.create" && !current && readLedger().some((task) => task.id === event.task_id)) {
+  if (event.type === "task.create" && !current && isLocalTaskId(event.task_id)) {
     throw new TaskLedgerError(409, "TASK_LEDGER_RECOVERY_REQUIRED：任务已移除，请先核对恢复预览，不能重新创建。");
   }
   const projectedPhaseEvent = event.type === "phase.reported"
@@ -521,9 +614,9 @@ export function recordTaskEvent(input, options = {}) {
       throw new TaskLedgerError(409, "event_id 已被不同事件使用，拒绝重放。");
     }
     let originalTask = original.task_id
-      ? tasks.find((task) => task.id === original.task_id) ?? null
+      ? (projection ? loadTaskById(original.task_id) : tasks.find((task) => task.id === original.task_id)) ?? null
       : null;
-    if (toolEvent && originalTask) originalTask = hydrateTask(originalTask, canonicalSessionId(originalTask.sessionId));
+    if (!projection && toolEvent && originalTask) originalTask = hydrateTask(originalTask, canonicalSessionId(originalTask.sessionId));
     if (originalTask && event.type !== "review.reported" && eventStore(taskEventsPath)?.projectionBehind(original.event_id, originalTask.lastEventId)) {
       throw new TaskLedgerError(409, "TASK_LEDGER_RECOVERY_REQUIRED：事件已持久化但任务投影落后，请核对恢复预览；不会重放写请求。");
     }
@@ -532,7 +625,8 @@ export function recordTaskEvent(input, options = {}) {
       // Only the stored event after the idempotency check can take this path.
       // Do not reapply old lifecycle transitions or bind it to the current contract.
       originalTask = restorePersistedReview(originalTask, original, persistedReviewSuccessors(original));
-      persistTasks(readLedger().map((task) => task.id === originalTask.id ? originalTask : task));
+      if (projection) projection.update([originalTask]);
+      else persistTasks(readLedger().map((task) => task.id === originalTask.id ? originalTask : task));
       processed.add(original.event_id);
       persistProcessedEventIds(processed);
     }
@@ -671,8 +765,10 @@ export function recordTaskEvent(input, options = {}) {
       derivedEvents.push(automatic);
     }
   }
-  appendTaskEvents([event, ...derivedEvents]);
-  if (next) {
+  if (projection && next) {
+    projection.append([event, ...derivedEvents], nextTasks.filter(t => t.id === next.id || supersededTaskIds.includes(t.id)));
+  } else appendTaskEvents([event, ...derivedEvents]);
+  if (next && !projection) {
     // Keep removed records available for historical recovery; loadTasks hides them from views.
     const nextIds = new Set(nextTasks.map((task) => task.id));
     persistTasks([...readLedger().filter((task) => task.status === "removed" && !nextIds.has(task.id)), ...nextTasks]);
@@ -685,10 +781,11 @@ export function recordTaskEvent(input, options = {}) {
 }
 
 function findActiveTaskConflict(tasks, next, rawTasks) {
-  const merges = rawTasks ? loadSessionMerges() : null;
+  const merges = loadSessionMerges();
+  const owner = resolveSessionAlias(next.sessionId, merges);
   return tasks.find((task) => task.id !== next.id && !task.archivedAt && !isContextShadowTask(task)
     && occupiesSession(task)
-    && (merges ? resolveSessionAlias(task.sessionId, merges) : task.sessionId) === next.sessionId);
+    && (rawTasks ? resolveSessionAlias(task.sessionId, merges) : task.sessionId) === owner);
 }
 
 function authorizePhaseSession(task, event, sameOwnerSession) {
@@ -950,9 +1047,8 @@ function supersedeShadow(task, replacementTaskId, event) {
 }
 
 export function supersedeContextShadowTask(shadowTaskId, replacementTaskId, reason = "") {
-  const tasks = loadTasks();
-  const shadow = tasks.find((task) => task.id === shadowTaskId);
-  const replacement = tasks.find((task) => task.id === replacementTaskId);
+  const shadow = loadTaskById(shadowTaskId);
+  const replacement = loadTaskById(replacementTaskId);
   if (!shadow || !isContextShadowTask(shadow)) {
     throw new TaskLedgerError(404, "未找到可接管的 Context 影子任务。");
   }
@@ -985,13 +1081,13 @@ export function supersedeContextShadowTask(shadowTaskId, replacementTaskId, reas
 }
 
 export function reconcileContextShadowTasks() {
-  const tasks = loadTasks();
+  const tasks = projection ? hydrated(projection.rows("id GLOB 'context-*'")) : loadTasks();
   const reconciled = [];
   for (const shadow of tasks.filter((task) => isContextShadowTask(task) && !task.supersededBy)) {
     if (!shadow.contextTaskId) continue;
     const shadowCreatedAt = Date.parse(shadow.createdAt || "");
     if (!Number.isFinite(shadowCreatedAt)) continue;
-    const replacement = tasks
+    const replacement = (projection ? byContext(shadow.contextTaskId) : tasks)
       .filter((task) => (
         !isContextShadowTask(task)
         && canonicalSessionId(task.sessionId) === canonicalSessionId(shadow.sessionId)
@@ -1013,7 +1109,7 @@ export function reconcileContextShadowTasks() {
 export function completeTasksByReconciliation(taskIds, evidence = "") {
   const completed = [];
   for (const taskId of [...new Set(taskIds || [])]) {
-    const task = loadTasks().find((item) => item.id === taskId);
+    const task = loadTaskById(taskId);
     if (!task || isContextShadowTask(task)) {
       throw new TaskLedgerError(404, `未找到可完成的正式任务: ${taskId}`);
     }
@@ -1052,7 +1148,7 @@ export function ensureContextTask(input) {
   if (!sessionId) throw new TaskLedgerError(400, "缺少 session_id。");
 
   const registered = loadSessionRegistry()[sessionId];
-  const contextTasks = loadTasks().filter(task => task.contextTaskId === contextTaskId);
+  const contextTasks = byContext(contextTaskId);
   const sessionWorkspace = registered ? registered.workspace : workspace;
   const released = contextTasks.find(task => !task.archivedAt && !isContextShadowTask(task)
     && activeTaskStatuses.has(task.status)

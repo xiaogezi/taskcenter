@@ -36,6 +36,12 @@ import {
   getSessionStatuses,
   loadSessionRegistry,
   loadTasks,
+  taskPage,
+  registeredSession,
+  visibleTaskSnapshot,
+  switchTasks,
+  ledgerReadable,
+  reconcileTasks,
   loadVisibleTasks,
   loadVisibleSessionTasks,
   loadTaskById,
@@ -55,7 +61,11 @@ import {
   taskSessionAgent,
   TaskLedgerError,
 } from "./task-ledger.mjs";
-import { runReconciliation, queryFindings, lastReconciliation } from "./task-reconciler.mjs";
+import { openProjection } from "./task-projection.mjs";
+import { pipeline } from "node:stream/promises";
+import { setImmediate as yieldTurn } from "node:timers/promises";
+import { fork } from "node:child_process";
+import { queryFindings, lastReconciliation } from "./task-reconciler.mjs";
 import {
   loadTaskReuseDecisions,
   recordTaskReuseDecision,
@@ -130,32 +140,56 @@ const sessionNotice = createSessionNotice({
   observe: (outcome, kind) => console.log(JSON.stringify({ event: "session_notice", outcome, kind })),
 });
 
+openProjection(taskEventsPath)?.recover();
 const startupContextReconciliation = reconcileContextShadowTasks();
 if (startupContextReconciliation.reconciled.length) {
   console.log(`[TaskCenter] 已收敛 ${startupContextReconciliation.reconciled.length} 条 Context 影子任务。`);
 }
-// 轻量对账：服务启动时恢复未处理记录（收口脱离会话的运行，生成缺项；不伪造验收、不自动重跑）。
-if (reconcileLiveSessions) {
+// The worker proposes one change at a time. Only the control process writes.
+let scanner;
+function scan() {
+  if (scanner || !reconcileLiveSessions) return;
+  let child;
   try {
-    void runReconciliation({ availableSessionIds: availableSessionIds() }).then(result => {
-      console.log(`[TaskCenter] 启动对账：处置 ${result.actions.length} 条任务，发现 ${result.notifications.length} 条缺项。`);
-    }).catch(error => console.error(`[TaskCenter] 启动对账失败：${error.message}`));
+    child = fork(new URL("./reconciliation-worker.mjs", import.meta.url), [], {
+      execArgv: ["--max-old-space-size=256"], stdio: ["ignore", "inherit", "inherit", "ipc"],
+    });
   } catch (error) {
-    console.error(`[TaskCenter] 启动对账失败：${error?.message || error}`);
+    console.error("reconciliation_worker", safeError(error));
+    return;
   }
+  scanner = child;
+  child.once("error", error => console.error("reconciliation_worker", error.message));
+  child.once("close", (code, signal) => {
+    scanner = null;
+    if (code !== 0) console.error(JSON.stringify({ event: "reconciliation_exit", code, signal }));
+  });
+  child.on("message", ({ event, expected, ids }) => {
+    if (!child.connected) return;
+    const reply = result => child.send(result, () => {});
+    try {
+      if (!event) {
+        const detached = reconcileTasks(availableSessionIds(), ids).map(({ id, sessionId }) => ({ id, sessionId }));
+        reply({ detached });
+        return;
+      }
+      if (!["task.execution_reconciled", "task.close"].includes(event.type)) throw Error("INVALID_RECONCILIATION");
+      const task = loadTaskById(event.task_id);
+      if (!task || task.lastEventId !== expected || task.sessionId !== event.session_id) {
+        reply({ idempotent: true });
+        return;
+      }
+      const result = recordTaskEvent(event, { internalReconciliation: true });
+      reply({ idempotent: result.idempotent, event: { event_id: result.event.event_id } });
+    } catch (error) { reply({ error: safeError(error) }); }
+  });
 }
-// 低频对账扫描：周期性核对运行事实与账本（幂等，只收口脱离运行并生成缺项）。
-const reconciliationTimer = setInterval(async () => {
-  if (!reconcileLiveSessions) return;
-  try {
-    const result = await runReconciliation({ availableSessionIds: availableSessionIds() });
-    if (result.reconciled.length || result.notifications.length) {
-      console.log(`[TaskCenter] 对账扫描：收口 ${result.reconciled.length} 条脱离运行，发现 ${result.notifications.length} 条缺项。`);
-    }
-  } catch (error) {
-    console.error(`[TaskCenter] 对账扫描失败：${error?.message || error}`);
-  }
-}, 5 * 60_000);
+const reconciliationTimer = setInterval(scan, 5 * 60_000);
+const memoryTimer = setInterval(() => {
+  const { heapUsed, rss } = process.memoryUsage();
+  console.log(JSON.stringify({ event: "control_memory", uptime_s: Math.round(process.uptime()), heap_bytes: heapUsed, rss_bytes: rss }));
+}, 60_000);
+memoryTimer.unref();
 
 const sessionSwitchOperations = new Map();
 const server = createServer(async (request, response) => {
@@ -172,7 +206,7 @@ const server = createServer(async (request, response) => {
       const watcherFresh = heartbeat.readable && Date.now() - Date.parse(heartbeat.updatedAt) < 30_000;
       const watcherHealthy = watcherFresh && heartbeat.refreshOk !== false && heartbeat.status !== "failed";
       const memory = process.memoryUsage();
-      sendJson(response, 200, { ok: true, release: releaseInfo(), dryRun, syncing: Boolean(syncing), control: { uptimeSeconds: Math.round(process.uptime()), rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal, externalBytes: memory.external, arrayBuffersBytes: memory.arrayBuffers }, dashboard, ledger: { readable: inspectFile(taskLedgerPath).readable, eventsReadable: inspectFile(taskEventsPath).readable }, metrics: { usage: metricSnapshotStatus(usageReportPath, usageHealthPath, 120_000), governance: metricSnapshotStatus(governanceMetricsPath, governanceHealthPath, 15_000) }, watcher: { ...heartbeat, healthy: watcherHealthy } });
+      sendJson(response, 200, { ok: true, release: releaseInfo(), dryRun, syncing: Boolean(syncing), control: { uptimeSeconds: Math.round(process.uptime()), rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, heapTotalBytes: memory.heapTotal, externalBytes: memory.external, arrayBuffersBytes: memory.arrayBuffers }, dashboard, ledger: { readable: ledgerReadable(), eventsReadable: inspectFile(taskEventsPath).readable }, metrics: { usage: metricSnapshotStatus(usageReportPath, usageHealthPath, 120_000), governance: metricSnapshotStatus(governanceMetricsPath, governanceHealthPath, 15_000) }, watcher: { ...heartbeat, healthy: watcherHealthy } });
       return;
     }
     if (request.method === "GET" && request.url === "/acceptance-policy") {
@@ -235,10 +269,10 @@ const server = createServer(async (request, response) => {
       verifyBoundMcpRequest(request);
       const body = await readJsonBody(request);
       const checkpoint = (id = body.task_id) => {
-        const tasks = loadTasks();
+        const tasks = switchTasks(body.session_id, id, body.switch_id);
         const task = tasks.find((item) => item.id === id && item.sessionId === body.session_id);
-        if (tasks.some((item) => item.id === body.next_task_id)) throw new TaskLedgerError(409, "SWITCH_TARGET_EXISTS");
-        return switchCheckpoint(task, tasks, loadSessionRegistry()[body.session_id], []);
+        if (loadTaskById(body.next_task_id)) throw new TaskLedgerError(409, "SWITCH_TARGET_EXISTS");
+        return switchCheckpoint(task, tasks, registeredSession(body.session_id), []);
       };
       if (request.url.endsWith("/prepare")) {
         sendJson(response, 200, { accepted: true, ...await prepareSessionSwitch(body, sessionsRoot, checkpoint) });
@@ -268,8 +302,8 @@ const server = createServer(async (request, response) => {
     if (request.method === "POST" && request.url === "/task-resume") {
       verifyTaskRequest(request);
       const body = await readJsonBody(request);
-      const task = loadTasks().find((item) => item.id === body.task_id);
-      const registry = loadSessionRegistry()[body.session_id];
+      const task = loadTaskById(body.task_id);
+      const registry = registeredSession(body.session_id);
       if (!task || !registry) throw new TaskLedgerError(409, "恢复需要已有 task_id 和已登记的真实 Session。");
       if (body.expected_event_id && task.lastEventId !== body.expected_event_id) throw new TaskLedgerError(409, "TASK_CHANGED：任务已变化，请重新核对现场后接续。");
       if (registry.workspace !== task.workspace) throw new TaskLedgerError(409, "恢复 Session 的 workspace 与合同不一致。");
@@ -282,7 +316,7 @@ const server = createServer(async (request, response) => {
       const resumeExecution = !task.runs?.some(run => !run.ended_at) || Boolean(task.executionReconciliation) || Boolean(task.sessionDetachedAt);
       if (task.sessionId !== body.session_id || reopen || resumeExecution) {
         if (task.sessionId !== body.expected_session_id) throw new TaskLedgerError(409, "SESSION_BINDING_CHANGED：请重新读取交接状态。");
-        if (loadVisibleTasks().some((item) => item.id !== task.id && item.sessionId === body.session_id && occupiesSession(item))) throw new TaskLedgerError(409, "ACTIVE_TASK_CONFLICT：目标 Session 已有其他活跃任务。");
+        if (loadVisibleSessionTasks(body.session_id).some((item) => item.id !== task.id && item.sessionId === body.session_id && occupiesSession(item))) throw new TaskLedgerError(409, "ACTIVE_TASK_CONFLICT：目标 Session 已有其他活跃任务。");
         recordTaskEvent({ type: "task.resume", task_id: task.id, session_id: body.session_id, workspace: task.workspace, agent: registry.agent, model: registry.model, provider: registry.provider, event_id: body.event_id, ...(task.archivedAt ? { archived_at: "__UNARCHIVE__" } : {}), status: "in_progress" }, { requireRegistered: true, authorizedResume: true });
       }
       request.method = "GET";
@@ -304,7 +338,7 @@ const server = createServer(async (request, response) => {
       const params = new URL(request.url, "http://localhost").searchParams;
       const sessionId = params.get("session_id") || "";
       markPrepareStage(request, "registry");
-      const registry = loadSessionRegistry()[sessionId];
+      const registry = registeredSession(sessionId);
       if (!registry) throw new TaskLedgerError(409, "当前 Session 尚未登记。");
       markPrepareStage(request, "tasks");
       const tasks = loadVisibleSessionTasks(sessionId).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -360,7 +394,7 @@ const server = createServer(async (request, response) => {
     const lifecycleMatch = request.method === "GET" ? request.url?.match(/^\/session-lifecycle(?:\?session_id=([^&]+))?$/) : null;
     if (lifecycleMatch) {
       const sessionId = lifecycleMatch[1] ? decodeURIComponent(lifecycleMatch[1]) : "";
-      const tasks = loadVisibleTasks().filter((task) => !sessionId || task.sessionId === sessionId);
+      const tasks = sessionId ? loadVisibleSessionTasks(sessionId) : loadVisibleTasks();
       const currentTask = tasks.filter(occupiesSession).at(-1) || tasks.findLast(task => !task.sessionReleased) || null;
       const workspaces = new Set(tasks.map((task) => task.workspace).filter(Boolean));
       const usage = currentUsageReport();
@@ -482,7 +516,7 @@ const server = createServer(async (request, response) => {
       const body = await readJsonBody(request);
       const sessionId = String(body.session_id || "").trim().toLowerCase();
       if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
-      const registered = Boolean(loadSessionRegistry()[sessionId]);
+      const registered = Boolean(registeredSession(sessionId));
       const selection = readSessionAllowlist(gateSessionAllowlistPath);
       sendJson(response, 200, {
         accepted: true,
@@ -496,7 +530,7 @@ const server = createServer(async (request, response) => {
       const sessionId = String(body.session_id || "").trim().toLowerCase();
       if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
       if (typeof body.enabled !== "boolean") throw new TaskLedgerError(400, "enabled 必须是 boolean。");
-      if (!loadSessionRegistry()[sessionId]) throw new TaskLedgerError(409, "当前 Session 尚未登记，不能修改门禁豁免。");
+      if (!registeredSession(sessionId)) throw new TaskLedgerError(409, "当前 Session 尚未登记，不能修改门禁豁免。");
       const selection = updateSessionAllowlist(readSessionAllowlist(gateSessionAllowlistPath), sessionId, body.enabled);
       persistJsonObject(gateSessionAllowlistPath, selection);
       sendJson(response, 200, {
@@ -510,7 +544,7 @@ const server = createServer(async (request, response) => {
       const body = await readJsonBody(request);
       const sessionId = String(body.session_id || "").trim().toLowerCase();
       if (!sessionIdPattern.test(sessionId)) throw new TaskLedgerError(400, "Session ID 无效。");
-      const profile = loadSessionRegistry()[sessionId]?.scheduledReadonly;
+      const profile = registeredSession(sessionId)?.scheduledReadonly;
       sendJson(response, 200, {
         accepted: true,
         session: {
@@ -549,6 +583,14 @@ const server = createServer(async (request, response) => {
           const limit = Number(url.searchParams.get("limit")), offset = Number(url.searchParams.get("offset") || 0);
           if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isSafeInteger(offset) || offset < 0)
             throw new TaskLedgerError(400, "分页参数无效。");
+          const indexed = !taskId && taskPage({ sessionId, status: url.searchParams.get("status"),
+            archived: url.searchParams.get("include_archived") === "true", limit, offset });
+          if (indexed) {
+            const { page, total } = indexed;
+            sendJson(response, 200, { tasks: url.searchParams.get("view") === "summary" ? page.map(taskSummary) : page,
+              total, returned: page.length, has_more: offset + page.length < total });
+            return;
+          }
           const selected = taskId ? [loadTaskById(taskId)].filter(Boolean) : loadTasks().slice().reverse();
           const matching = selected.filter(task => (!sessionId || task.sessionId === sessionId)
             && (taskId || url.searchParams.get("include_archived") === "true" || !task.archivedAt)
@@ -567,44 +609,50 @@ const server = createServer(async (request, response) => {
           return;
         }
         const usageByTask = new Map((currentUsageReport().lifetime?.byTask || []).map((item) => [item.id, item]));
-        const tasks = loadVisibleTasks().slice().reverse().map((task) => ({ ...task, tokenUsage: usageByTask.get(task.id) || null }));
+        const withUsage = task => ({ ...task, tokenUsage: usageByTask.get(task.id) || null });
         if (sessionId) {
-          const matching = tasks.filter(task => task.sessionId === sessionId);
+          const matching = loadVisibleSessionTasks(sessionId).filter(task => task.sessionId === sessionId).reverse().map(withUsage);
           sendJson(response, 200, { tasks: url.searchParams.get("view") === "summary" ? matching.map(task => ({ ...taskSummary(task), agent_guidance: agentGuidance(task) })) : matching });
           return;
         }
         if (!url.searchParams.size) {
-          sendJson(response, 200, { tasks: tasks });
+          response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+          await pipeline(taskJson(withUsage), response).catch(() => response.destroy());
           return;
         }
         const sessionRegistry = loadSessionRegistry();
-        const presentedTasks = tasks.map((task) => taskPresentation({
-          ...sessionRegistry[task.sessionId],
-          ...task,
-          workspace: task.workspace || sessionRegistry[task.sessionId]?.workspace || "",
-        }));
         const project = url.searchParams.get("project") || "all";
         const bucket = url.searchParams.get("bucket") || "all";
         const query = url.searchParams.get("query") || "";
-        const projectTasks = presentedTasks.filter((task) => project === "all" || task.project.id === project);
-        const filteredTasks = projectTasks.filter((task) => taskMatchesQuery(task, query) && taskMatchesBucket(task, bucket));
         const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
         const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("page_size") || "40", 10) || 40));
         const start = (page - 1) * pageSize;
-        const pageTasks = filteredTasks.slice(start, start + pageSize);
-        const actionCounts = Object.fromEntries(["planned", "in_progress", "execution_unconfirmed", "completed", "attention", "awaiting_verification", "awaiting_acceptance", "blocked", "independent_acceptance", "executor_evidence", "execution_recovery"].map((name) => [name, projectTasks.filter((task) => taskMatchesBucket(task, name)).length]));
-        const closeTimes = projectTasks.filter(task => task.responsibilityQueue === "independent_acceptance")
-          .map(task => Date.parse(task.actualAt)).filter(Number.isFinite);
-        const oldestAcceptanceCloseAt = closeTimes.reduce((oldest, at) => Math.min(oldest, at), Infinity);
-        actionCounts.all = projectTasks.length;
-        const projects = new Map();
-        for (const task of presentedTasks) if (!projects.has(task.project.id)) projects.set(task.project.id, task.project);
+        const pageTasks = [], projects = new Map();
+        const buckets = ["planned", "in_progress", "execution_unconfirmed", "completed", "attention", "awaiting_verification", "awaiting_acceptance", "blocked", "independent_acceptance", "executor_evidence", "execution_recovery"];
+        const actionCounts = Object.fromEntries(buckets.map(name => [name, 0]));
+        actionCounts.all = 0;
+        let oldestAcceptanceCloseAt = Infinity, total = 0, visited = 0;
+        for (const raw of visibleTaskSnapshot()) {
+          if (++visited % 64 === 0) await yieldTurn();
+          if (response.destroyed) return;
+          const session = sessionRegistry[raw.sessionId];
+          const task = taskPresentation({ ...session, ...withUsage(raw), workspace: raw.workspace || session?.workspace || "" });
+          if (!projects.has(task.project.id)) projects.set(task.project.id, task.project);
+          if (project !== "all" && task.project.id !== project) continue;
+          actionCounts.all++;
+          for (const name of buckets) if (taskMatchesBucket(task, name)) actionCounts[name]++;
+          const closed = Date.parse(task.actualAt);
+          if (task.responsibilityQueue === "independent_acceptance" && Number.isFinite(closed))
+            oldestAcceptanceCloseAt = Math.min(oldestAcceptanceCloseAt, closed);
+          if (!taskMatchesQuery(task, query) || !taskMatchesBucket(task, bucket)) continue;
+          if (total++ >= start && pageTasks.length < pageSize) pageTasks.push(task);
+        }
         sendJson(response, 200, {
           tasks: url.searchParams.get("view") === "summary" ? pageTasks.map(taskSummary) : pageTasks,
           page,
           pageSize,
-          total: filteredTasks.length,
-          totalPages: Math.max(1, Math.ceil(filteredTasks.length / pageSize)),
+          total,
+          totalPages: Math.max(1, Math.ceil(total / pageSize)),
           actionCounts,
           oldestAcceptanceCloseHours: Number.isFinite(oldestAcceptanceCloseAt) ? Math.max(0, Math.floor((Date.now() - oldestAcceptanceCloseAt) / 3_600_000)) : null,
           projects: [...projects.values()].sort((left, right) => left.label.localeCompare(right.label, "zh-CN")),
@@ -688,7 +736,7 @@ const server = createServer(async (request, response) => {
     }
     const taskDetailMatch = request.method === "GET" ? request.url?.match(/^\/tasks\/([A-Za-z0-9._-]+)$/) : null;
     if (taskDetailMatch) {
-      const task = loadTasks().find((item) => item.id === taskDetailMatch[1]);
+      const task = loadTaskById(taskDetailMatch[1]);
       if (!task) throw new TaskLedgerError(404, "任务不存在。");
       const session = loadSessionRegistry()[task.sessionId] || {};
       const workspace = task.workspace || session.workspace || "";
@@ -731,7 +779,7 @@ const server = createServer(async (request, response) => {
       verifyManualTaskAction(request);
       const body = await readJsonBody(request);
       if (body.confirm !== true) throw new TaskLedgerError(400, "同步 ProjectContext 需要显式 confirm=true。");
-      const task = loadTasks().find(item => item.id === contextCompletionMatch[1]);
+      const task = loadTaskById(contextCompletionMatch[1]);
       if (!task) throw new TaskLedgerError(404, "任务不存在。");
       if (isLocalTaskId(task.contextTaskId)) throw new TaskLedgerError(409, "CONTEXT_TASK_ID_IS_LOCAL：请先关联有效的 ProjectContext 语义任务。");
       const completionPacket = taskCompletionPacket(task.id);
@@ -782,7 +830,7 @@ const server = createServer(async (request, response) => {
     if (request.method === "POST" && request.url === "/task-acceptance-sync") {
       verifyContextAcceptanceRequest(request);
       const body = await readJsonBody(request);
-      const task = loadTasks().find((item) => item.id === body.task_id);
+      const task = loadTaskById(body.task_id);
       if (!task) throw new TaskLedgerError(404, "任务不存在。");
       const outcome = body.outcome === "rejected" ? "rejected" : "accepted";
       const result = recordTaskEvent({
@@ -820,7 +868,7 @@ const server = createServer(async (request, response) => {
         if (Object.keys(input).some(key => !releaseFields.has(key))) throw new TaskLedgerError(400, "释放会话不同时修改合同或证据；请分开提交。");
         if (task && !task.sessionReleased) verifyNoManagedExecution(task);
       }
-      const body = enrichTaskWorkspaceEvent(input, loadSessionRegistry()[input.session_id], task ?? undefined);
+      const body = enrichTaskWorkspaceEvent(input, registeredSession(input.session_id), task ?? undefined);
       if (body.type === "task.review" || body.status === "verified" || String(body.type || "").startsWith("acceptance.")) {
         throw new TaskLedgerError(403, "人工审核必须通过本机任务操作入口完成。");
       }
@@ -885,7 +933,7 @@ const server = createServer(async (request, response) => {
       if (!["start", "block", "done", "cancel", "remove", "verify", "reject", "archive", "unarchive", "schedule"].includes(action)) {
         throw new TaskLedgerError(400, "任务操作无效。");
       }
-      const currentTask = loadTasks().find((item) => item.id === taskId);
+      const currentTask = loadTaskById(taskId);
       if (action === "verify" && currentTask?.requirementId) verifyRequirementExists(currentTask.requirementId.replace(/^promoted-/, ""));
       const result = await applyManualTaskAction(taskId, action, body.reason, body.expectedAt, body.estimatedEffortMinutes, body);
       const contextSync = await syncContextEvent(result.event, result.task, { isLocalTaskId });
@@ -1058,6 +1106,7 @@ function metricSnapshotStatus(snapshotPath, healthPath, maxAgeMs) {
 }
 
 server.listen(port, host, () => {
+  scan();
   console.log(`TaskCenter control server is listening on http://${host}:${server.address().port}.`);
 });
 
@@ -1300,8 +1349,7 @@ function verifyNoManagedExecution(task, targetSession, expectedEventId) {
 }
 
 async function applyManualTaskAction(taskId, action, reason = "", expectedAt = "", estimatedEffortMinutes = undefined, expected = null) {
-  const tasks = loadTasks();
-  const task = tasks.find((item) => item.id === taskId);
+  const task = loadTaskById(taskId);
   if (!task) {
     throw new TaskLedgerError(404, "任务不存在。");
   }
@@ -1317,7 +1365,7 @@ async function applyManualTaskAction(taskId, action, reason = "", expectedAt = "
     let session;
     try { session = await inspectSessionStateAsync(task.sessionId, sessionsRoot); }
     catch { throw new TaskLedgerError(409, "无法读取会话执行记录，暂不能归档；会话缺失由自动对账处理。"); }
-    if (loadTasks().find(item => item.id === taskId)?.lastEventId !== task.lastEventId) throw new TaskLedgerError(409, "任务已变化，请刷新后重新核对。");
+    if (loadTaskById(taskId)?.lastEventId !== task.lastEventId) throw new TaskLedgerError(409, "任务已变化，请刷新后重新核对。");
     let maintenance;
     try { maintenance = JSON.parse(readFileSync(join(aiRuntime, "ai-maintenance-state.json"), "utf8")).actions?.[task.id]; }
     catch (error) { if (error.code !== "ENOENT") throw new TaskLedgerError(409, "无法核对维护宿主，请稍后重试。"); }
@@ -1379,6 +1427,16 @@ function setCors(request, response) {
   }
   response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   response.setHeader("Access-Control-Allow-Headers", "Content-Type, X-TaskCenter-Action");
+}
+
+async function* taskJson(withUsage) {
+  yield '{"tasks":[';
+  let count = 0;
+  for (const task of visibleTaskSnapshot()) {
+    yield (count++ ? "," : "") + JSON.stringify(withUsage(task));
+    if (count % 32 === 0) await yieldTurn();
+  }
+  yield "]}";
 }
 
 function sendJson(response, statusCode, value) {
@@ -1453,6 +1511,8 @@ function timestamp(value) {
 
 function shutdown() {
   clearInterval(reconciliationTimer);
+  clearInterval(memoryTimer);
+  scanner?.kill();
   server.close(() => process.exit(0));
 }
 

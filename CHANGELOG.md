@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 修复任务历史增长时控制服务可能耗尽堆内存并反复重启的问题。受控实例按任务更新 SQLite 当前状态，任务列表支持流式读取，后台对账独立运行。首次切换会导入 JSON 账本，回退旧版本前须导出最新状态，详见[存储与恢复](docs/task-retention-recovery.md)。
+
 - MCP 任务查询新增任务字段白名单投影，治理指标支持摘要与分组过滤；续读按完整 JSON UTF-8 响应预算生成，保留 Unicode 边界和重复游标幂等性。同轮同类拒绝精简提示，保留语法与参数诊断和恢复指引，支持同工作区根目录与分支联合只读查询，保持 `scheduled_readonly` 单独校验。
 - 修复已登记普通会话无活跃任务时误拦 `date -u` 和 `rtk proxy date -u` 的问题。仅允许独立查询，定时巡检权限保持不变。
 

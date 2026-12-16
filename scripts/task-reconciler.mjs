@@ -10,7 +10,7 @@ import { dirname } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { taskReconcilePath } from "./task-ledger.mjs";
-import { reconcileTasks, loadTasks, loadTaskById, recordTaskEvent, isContextShadowTask, taskSessionAgent, inactiveOwnerArchiveReady } from "./task-ledger.mjs";
+import { reconcileTasks, unarchivedTasks, loadTaskById, recordTaskEvent, isContextShadowTask, taskSessionAgent, inactiveOwnerArchiveReady } from "./task-ledger.mjs";
 import { inspectSessionStateAsync } from "./harnesses/codex-session.mjs";
 import { computeCompletionReadiness, sameSubject } from "./completion-state.mjs";
 import { readAcceptancePolicy, autoAcceptanceEvent } from "./acceptance-policy.mjs";
@@ -69,17 +69,18 @@ function fingerprint(fields) {
 }
 
 let reconciling = false;
-export async function runReconciliation({ availableSessionIds = [], inspectSession = inspectSessionStateAsync, recordEvent = recordTaskEvent, policy = readAcceptancePolicy(), endedSessionThresholdMs = policy.ended_session_threshold_ms, maintenancePath = maintenanceStatePath() } = {}) {
+export async function runReconciliation({ availableSessionIds = [], inspectSession = inspectSessionStateAsync, recordEvent = recordTaskEvent, detached, policy = readAcceptancePolicy(), endedSessionThresholdMs = policy.ended_session_threshold_ms, maintenancePath = maintenanceStatePath() } = {}) {
   if (reconciling) return { reconciled: [], findings: [], actions: [], notifications: [], observedAt: new Date().toISOString() };
   reconciling = true;
   try {
-    const reconciled = reconcileTasks(availableSessionIds);
+    const reconciled = detached ?? reconcileTasks(availableSessionIds);
     const actions = [];
     const previous = lastReconciliation();
     const priorKeys = new Set(previous?.noticeKeys || []);
     const failures = [];
-    const candidates = loadTasks().filter(task => !task.archivedAt && !isContextShadowTask(task) && RECONCILABLE_TASK_STATUSES.has(task.status)).map(task => task.id);
-    for (const taskId of candidates) {
+    for (const candidate of unarchivedTasks()) {
+      if (isContextShadowTask(candidate) || !RECONCILABLE_TASK_STATUSES.has(candidate.status)) continue;
+      const taskId = candidate.id;
       await setImmediate();
       const task = loadTaskById(taskId);
       if (!task || task.archivedAt || !RECONCILABLE_TASK_STATUSES.has(task.status)) continue;
@@ -119,7 +120,7 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
         // Backfill evidence-ready deliveries through accept_ready before retiring stale work.
         if (autoAcceptanceEvent(task, policy)) continue;
         try {
-          const result = recordEvent(autoArchiveEvent(task, reason), { internalReconciliation: true });
+          const result = await recordEvent(autoArchiveEvent(task, reason), { internalReconciliation: true }, task.lastEventId);
           if (!result.idempotent) {
             const action = { event_id: result.event.event_id, task_id: task.id, action: "auto_archived", archive_reason: reason, status: "succeeded" };
             actions.push(action);
@@ -148,11 +149,11 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
       const completedRun = terminal?.type === "task_complete" || (!running.length && runs.at(-1)?.ended_reason === "completed");
       try {
         if (!sessionMissing && completedRun && task.currentSubject?.type !== "none" && task.currentSubject && task.evidence?.length && fresh && completion.completionClaim.allowed) {
-          const result = recordEvent({ type: "task.close", event_id: `${id}-close`, task_id: task.id, session_id: task.sessionId, status: "done_claimed", subject_ref: task.currentSubject, tests: task.tests || [], evidence: task.evidence, current_step: "自动对账：当前版本交付证据满足契约，补齐完成声明", next_action: "由独立授权主体验收；自动对账不代替验收。" });
+          const result = await recordEvent({ type: "task.close", event_id: `${id}-close`, task_id: task.id, session_id: task.sessionId, status: "done_claimed", subject_ref: task.currentSubject, tests: task.tests || [], evidence: task.evidence, current_step: "自动对账：当前版本交付证据满足契约，补齐完成声明", next_action: "由独立授权主体验收；自动对账不代替验收。" }, {}, task.lastEventId);
           if (!result.idempotent) actions.push({ event_id: result.event.event_id, task_id: task.id, action: "delivery_reconciled", status: "succeeded", basis });
         } else if (legacyArchive || task.executionReconciliation?.basis !== basis) {
-          const result = recordEvent({ type: "task.execution_reconciled", event_id: id, task_id: task.id, session_id: task.sessionId,
-            ...(legacyArchive ? { archived_at: new Date().toISOString() } : {}), execution_observation: { state, basis, terminal, next_action: nextAction } }, { internalReconciliation: true });
+          const result = await recordEvent({ type: "task.execution_reconciled", event_id: id, task_id: task.id, session_id: task.sessionId,
+            ...(legacyArchive ? { archived_at: new Date().toISOString() } : {}), execution_observation: { state, basis, terminal, next_action: nextAction } }, { internalReconciliation: true }, task.lastEventId);
           if (!result.idempotent) actions.push({ event_id: result.event.event_id, task_id: task.id, action: legacyArchive ? "orphan_archived" : state, status: "succeeded", basis });
         }
       } catch (error) {
@@ -166,11 +167,13 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
         appendReconciliation({ type: "reconciliation.action", observedAt: new Date().toISOString(), actions: [action] });
       }
     }
-    const findings = loadTasks().filter(task => !task.archivedAt).flatMap(task =>
-      findingsForTask(task).map(finding => ({ ...finding, key: fingerprint([
+    const findings = [];
+    for (const task of unarchivedTasks()) {
+      findings.push(...findingsForTask(task).map(finding => ({ ...finding, key: fingerprint([
         task.id, task.sessionId, task.contractRevision, task.currentSubject, finding,
         task.requirementResults, task.verificationClaims,
       ]) })));
+    }
     findings.push(...failures);
     const noticeKeys = findings.map(item => item.key);
     const notifications = findings.filter(item => !priorKeys.has(item.key));
@@ -196,9 +199,9 @@ export async function runReconciliation({ availableSessionIds = [], inspectSessi
 
 // 纯查询：当前账本的对账发现（不写任何文件）。
 export function queryFindings() {
-  return loadTasks()
-    .filter((task) => !task.archivedAt)
-    .flatMap((task) => findingsForTask(task));
+  const findings = [];
+  for (const task of unarchivedTasks()) findings.push(...findingsForTask(task));
+  return findings;
 }
 
 export function lastReconciliation() {

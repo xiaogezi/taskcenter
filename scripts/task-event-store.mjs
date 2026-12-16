@@ -177,7 +177,7 @@ export class TaskEventStore {
       this.db.exec("COMMIT");
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
-  append(events) {
+  append(events, publishProjection) {
     this.sync();
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -195,6 +195,7 @@ export class TaskEventStore {
       this.setMeta("offset", info.size); this.setMeta("identity", identity(this.source)); this.setMeta("mtime", info.mtimeMs);
       this.setMeta("ctime", info.ctimeMs); this.setMeta("checkpoint", checkpoint(this.source, info.size));
       this.updateBlocks(previousOffset);
+      publishProjection?.();
       const retention = this.prune();
       this.db.exec("COMMIT");
       if (retention.deleted) console.error(JSON.stringify({ event: "task_tool_retention", ...retention }));

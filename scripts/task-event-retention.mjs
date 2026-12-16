@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { statSync, readFileSync } from "node:fs";
+import { openProjection } from "./task-projection.mjs";
 import { eventStore, TOOL_ARCHIVE_DAYS } from "./task-event-store.mjs";
 
 const args = process.argv.slice(2);
@@ -21,7 +22,7 @@ if (store) {
     const cold = args.includes("--archive-tool-calls");
     const dryRun = args.includes("--dry-run");
     const result = cold ? store.archiveToolCalls({
-      tasks: () => JSON.parse(readFileSync(resolve(process.env.TASKCENTER_TASK_LEDGER_PATH || "data/task-ledger.json"), "utf8")),
+      tasks: () => openProjection(source)?.rows("archived=1") ?? JSON.parse(readFileSync(resolve(process.env.TASKCENTER_TASK_LEDGER_PATH || "data/task-ledger.json"), "utf8")),
       days: args.includes("--days") ? Number(args[args.indexOf("--days") + 1]) : TOOL_ARCHIVE_DAYS, dryRun,
     }) : dryRun ? { dry_run: true } : store.retain();
     if (!dryRun && args.includes("--vacuum")) store.db.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)");

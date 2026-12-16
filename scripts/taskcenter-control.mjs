@@ -300,12 +300,17 @@ async function deployService() {
         stopCandidate: expected => stopService({ authorized: true, expected }),
         assertVacant: requireVacantRuntime,
         restore: async () => {
-        if (existsSync(migrationScript)) {
-          const recovery = spawn(process.execPath, [migrationScript, resolve(projectRoot, "data/task-events.jsonl"), "--recover-legacy"], { stdio: "inherit" });
-          await childResult(recovery, "旧版本事件存储恢复");
-        }
-        await startService({ release: previousRelease, requireVacant: true });
-        writeJson(activeReleasePath, previousRelease);
+          const projectionScript = resolve(release.sourceRoot, "scripts/task-projection.mjs");
+          if (existsSync(projectionScript) && !existsSync(resolve(previousRelease.sourceRoot, "scripts/task-projection.mjs"))) {
+            await childResult(spawn(process.execPath, [projectionScript, "--rollback", resolve(projectRoot, "data")],
+              { stdio: "inherit" }), "恢复旧版本 JSON 任务账本");
+          }
+          if (existsSync(migrationScript)) {
+            const recovery = spawn(process.execPath, [migrationScript, resolve(projectRoot, "data/task-events.jsonl"), "--recover-legacy"], { stdio: "inherit" });
+            await childResult(recovery, "旧版本事件存储恢复");
+          }
+          await startService({ release: previousRelease, requireVacant: true });
+          writeJson(activeReleasePath, previousRelease);
         },
       }),
   });

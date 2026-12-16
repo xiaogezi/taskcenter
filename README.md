@@ -394,6 +394,8 @@ node scripts/task-backlog.mjs --unarchive-auto --execute --plan /tmp/taskcenter-
 现有任务门禁和独立验收继续适用。超时、结果不明、宿主身份不符合、没有候选时安静继续。
 冷缓存预算每轮最多读取当前 transcript 的 4 MiB，追平后才使用预算信号。
 
+受控服务将任务当前状态保存在事件 SQLite 的 `task_current` 表。迁移后旧 JSON 文件不会随每次任务更新，不能直接作为最新账本。任务详情按 ID 读取，门禁按会话查询；列表可用 `/tasks?limit=40&offset=0` 分页，旧的无参数接口保持 JSON 结构并按流输出。对账在独立进程运行，控制服务核对版本后执行变更。迁移、故障信号和旧版回退见[任务保留与历史恢复](docs/task-retention-recovery.md)。
+
 SQLite 领取记录位于任务账本旁的 `session-notices.sqlite`，每会话、旧任务、种类和策略版本各一条。
 保留记录跨进程重启、任务归档和恢复，随实例数据保留周期管理。控制日志的 `session_notice`
 事件只记录候选、领取、重复抑制或失败，桌面展示以真实会话观察为准。

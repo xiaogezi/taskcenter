@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vinextInvocation } from "./vinext-cli.mjs";
 import { createRuntimeLogger } from "./runtime-logger-loader.mjs";
+import { migrateProjection } from "./task-projection.mjs";
 import { migrateTaskEvents } from "./task-event-migration.mjs";
 
 const projectRoot = resolve(process.env.TASKCENTER_SOURCE_ROOT || fileURLToPath(new URL("..", import.meta.url)));
@@ -12,7 +13,11 @@ const runtimeDir = resolve(process.env.TASKCENTER_RUNTIME_DIR || resolve(project
 const heartbeatPath = resolve(runtimeDir, "web-heartbeat.json");
 const stopPath = resolve(runtimeDir, "web-stop.json");
 const childrenPath = resolve(runtimeDir, "web-children.json");
-if (process.env.TASKCENTER_EVENT_STORAGE === "sqlite-v1") migrateTaskEvents(resolve(process.env.TASKCENTER_TASK_EVENTS_PATH || resolve(projectRoot, "data/task-events.jsonl")));
+if (process.env.TASKCENTER_EVENT_STORAGE === "sqlite-v1") {
+  const source = resolve(process.env.TASKCENTER_TASK_EVENTS_PATH || resolve(projectRoot, "data/task-events.jsonl"));
+  migrateTaskEvents(source);
+  migrateProjection(source, resolve(process.env.TASKCENTER_TASK_LEDGER_PATH || resolve(projectRoot, "data/task-ledger.json")));
+}
 const runtimeLogger = await createRuntimeLogger(resolve(process.env.TASKCENTER_LOG_DIR || resolve(projectRoot, ".local/logs"), "runtime"));
 const launchToken = process.env.TASKCENTER_LAUNCH_TOKEN || "";
 const webArgs = process.env.TASKCENTER_WEB_PORT ? ["--port", process.env.TASKCENTER_WEB_PORT] : [];
@@ -23,7 +28,7 @@ const specs = [
   { name: "watch-codex", command: process.execPath, args: ["scripts/watch-codex.mjs"] },
   { name: "metrics-worker", command: process.execPath, args: ["--expose-gc", "--max-old-space-size=128", "scripts/metrics-worker.mjs"] },
   { name: "event-retention", command: process.execPath, args: ["scripts/task-event-retention.mjs"], optional: true },
-  { name: "control-server", command: process.execPath, args: ["--max-old-space-size=128", "scripts/control-server.mjs"] },
+  { name: "control-server", command: process.execPath, args: ["--max-old-space-size=256", "scripts/control-server.mjs"] },
   { name: "web", command: web.command, args: web.args, env: web.env },
 ];
 const children = new Map();
@@ -53,6 +58,7 @@ function writeRuntimeJson(path, data) {
 
 function start(spec) {
   if (shuttingDown) return;
+  const started = performance.now();
   const child = spawn(spec.command, spec.args, {
     cwd: projectRoot,
     env: spec.env || process.env,
@@ -68,8 +74,10 @@ function start(spec) {
     persistChildren();
     if (shuttingDown) return;
     if (spec.optional && spec.name !== "event-retention") return;
-    const delayMs = spec.name === "event-retention" ? 60_000 : 1_000;
-    runtimeLogger.log(spec.name, "supervisor", JSON.stringify({ event: "child_restart", code, signal, delay_ms: delayMs }));
+    const uptime_ms = Math.round(performance.now() - started);
+    spec.failures = uptime_ms >= 600_000 ? 1 : (spec.failures || 0) + 1;
+    const delayMs = spec.name === "event-retention" ? 60_000 : Math.min(60_000, 1000 * 2 ** (spec.failures - 1));
+    runtimeLogger.log(spec.name, "supervisor", JSON.stringify({ event: "child_restart", code, signal, uptime_ms, delay_ms: delayMs }));
     const timer = setTimeout(() => {
       restartTimers.delete(timer);
       start(spec);
