@@ -36,7 +36,7 @@ export function inspectionWords(command) {
 }
 
 // A bounded literal batch, not a general shell parser. Reject unsupported syntax.
-export function inspectionBatch(command) {
+export function inspectionBatch(command, { allowLineBreaks = false } = {}) {
   if (command.length > 65536) return null;
   const heredoc = command.match(/^([^\n]*?)\s*<<(-?)\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\3\s*\n([\s\S]*)$/);
   if (heredoc) {
@@ -59,6 +59,9 @@ export function inspectionBatch(command) {
       commands.push({ words, heredoc: false });
       if (ch === "&") { if (command[i + 1] !== "&") return null; i++; }
       if (ch === "|" && ["|", "&"].includes(command[i + 1])) return null;
+      if (allowLineBreaks) {
+        while (i + 1 < command.length && /[ \t\n]/.test(command[i + 1])) i++;
+      }
       start = i + 1;
     }
   }

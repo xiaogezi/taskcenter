@@ -421,6 +421,8 @@ node scripts/task-event-retention.mjs --archive-tool-calls --vacuum
 
 L0 支持纯搜索 `rg`/`grep`、进程查询 `pgrep`、macOS `scutil --proxy`（包括可信 RTK 包装），仍校验安装身份；Homebrew 全局 Codex 附带 rg 仅支持固定 arm64 安装路径并核对 OpenAI 签名，禁止 `rg --pre`/`--hostname-bin`、`scutil --set`、命令替换、重定向及未知复合写命令。
 
+已登记的普通本地会话可直接查询字面路径（`realpath README.md`）、分段打印行号范围（`sed -n '1,5p;10p;20,$p' README.md`，最多 32 段），并在工作区内执行 `git rev-parse --git-common-dir` 或 `git rev-parse --show-toplevel --git-common-dir HEAD`（可省略 `HEAD`）。允许在 `&&`、`|`、`;` 后换行或留空行。每批至多 32 条命令，逐条检查，混入写入或未知命令时整批仍需通过任务门禁。上述扩展不适用于嵌套 Shell、远程命令或定时只读任务。
+
 设置页 `/settings` 合并本地服务和数据健康状态，提供立即同步、验收与归档策略配置，以及默认折叠的门禁豁免白名单。策略由 `GET /acceptance-policy` 读取、`POST /acceptance-policy` 经本地人工操作校验后原子保存；时长使用非负安全整数毫秒。正式服务写回项目 `config/acceptance-policy.json`（可用 `TASKCENTER_ACCEPTANCE_POLICY_PATH` 覆盖），隔离候选使用自身配置。设置即时作用于后续验收与对账，不改变 strict 和运行保护边界。退役的项目试点、改进建议页面与反思 API 已移除，历史数据保留。同步器仍遵守原有内容读取白名单，设置页不再提供该白名单编辑入口。
 
 ### 审计日志容量与测试隔离

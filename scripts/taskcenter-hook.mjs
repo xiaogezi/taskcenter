@@ -594,9 +594,13 @@ function boundedLineReadArgument(args) {
   return "";
 }
 
+function isSedLinePrint(script) {
+  return /^(?:\d{1,9}|\$)(?:,(?:\d{1,9}|\$))?p$/.test(script);
+}
+
 function boundedSedReadArgument(args) {
   if (args.length !== 3 || args[0] !== "-n") return "";
-  if (!/^(?:\d{1,9}|\$)(?:,(?:\d{1,9}|\$))?p$/.test(args[1])) return "";
+  if (!isSedLinePrint(args[1])) return "";
   return args[2];
 }
 
@@ -879,7 +883,7 @@ function ordinaryInspectionIssue(payload) {
     return isTrustedInspectionEntry("date", { cwd, allowBuiltins: false })
       && (command === "date -u" || isTrustedInspectionEntry("rtk", { cwd })) ? null : "L0_COMMAND_NOT_RECOGNIZED";
   }
-  const batch = command && inspectionBatch(command);
+  const batch = command && inspectionBatch(command, { allowLineBreaks: true });
   if (!batch) return "L0_COMMAND_FORM_UNSUPPORTED";
   return batch.every(({ words, heredoc }) => isReadOnlyCommand(words, heredoc, input.workdir || input.cwd || workspace))
     ? null : "L0_COMMAND_NOT_RECOGNIZED";
@@ -927,6 +931,10 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
   }
   if (executable === "tail" && args.some((arg) => /^--(?:follow|retry)(?:=|$)|^-[^-]*[fF]/.test(arg))) return false;
   if (args.some((token) => /(?:^|[/\\])(?:auth\.json|\.env(?:\.[^/\\]+)?|id_rsa|id_ed25519)(?:$|[/\\])/.test(token))) return false;
+  if (executable === "realpath" && depth === 0) {
+    const paths = args[0] === "--" ? args.slice(1) : args;
+    return paths.length > 0 && paths.every(path => path && !path.startsWith("-"));
+  }
   if (["whoami", "hostname", "uptime"].includes(executable)) return args.length === 0;
   if (["sh", "/bin/sh"].includes(tokens[0]) && args.length === 2 && args[0] === "-c") {
     if (!isTrustedSystemQuery(tokens[0], "sh", "/bin/sh")) return false;
@@ -977,7 +985,7 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
     return args.length > 0 && /^(?:(?:NR\s*(?:==|<=|>=|<|>)\s*\d+|\/[^/\n]+\/)\s*)?\{\s*print(?:\s+\$(?:0|[1-9]\d*))?\s*;?\s*\}$/.test(args[0]) && args.slice(1).every((arg) => !arg.startsWith("-") && !arg.includes("="));
   }
   if (executable === "ocr") return isReadOnlyOcr(args);
-  if (executable === "sed") return isReadOnlySed(args);
+  if (executable === "sed") return isReadOnlySed(args, depth === 0);
   if (executable === "find") return isReadOnlyFind(args);
   if (executable !== "git") return false;
   let gitCwd = cwd;
@@ -992,15 +1000,21 @@ function isReadOnlyCommand(words, heredoc, cwd = workspace, depth = 0, remote = 
     index += 2;
   }
   const gitArgs = args.slice(index);
-  const repoIdentityQuery = !remote && gitArgs[0] === "rev-parse"
-    && (gitArgs.length === 3 && gitArgs[1] === "--show-toplevel" && gitArgs[2] === "HEAD"
-      || gitArgs.length === 4 && gitArgs[1] === "--show-toplevel" && gitArgs[2] === "--abbrev-ref" && gitArgs[3] === "HEAD");
-  if (isGitObjectInspection(gitArgs) || repoIdentityQuery) {
+  if (isGitObjectInspection(gitArgs) || (!remote && isRepoIdentityQuery(gitArgs, depth === 0))) {
     const base = canonicalExistingPath(resolveInputPath(gitCwd));
     const root = canonicalExistingPath(workspace);
     return Boolean(base && root && isWithinPath(base, root));
   }
   return isReadOnlyGit(gitArgs);
+}
+
+function isRepoIdentityQuery(args, allowCommonDir) {
+  if (args[0] !== "rev-parse") return false;
+  if (args[1] === "--git-common-dir") return allowCommonDir && args.length === 2;
+  if (args[1] !== "--show-toplevel") return false;
+  if (args[2] === "--git-common-dir") return allowCommonDir && (args.length === 3 || args.length === 4 && args[3] === "HEAD");
+  return args.length === 3 && args[2] === "HEAD"
+    || args.length === 4 && args[2] === "--abbrev-ref" && args[3] === "HEAD";
 }
 
 // Object inspection never runs textconv/filters or accepts Git global options.
@@ -1063,7 +1077,12 @@ function isRecoveryOperation(payload) {
   return /(?:^|__)taskcenter_(?:task_begin|task_close|task_update|task_verification_report|task_diagnostic_report|task_prepare|task_resume|session_switch_prepare|session_switch_confirm|task_create|handoff)$/.test(name);
 }
 
-function isReadOnlySed(args) {
+function isReadOnlySed(args, allowRangeList) {
+  if (allowRangeList && args[0] === "-n" && args[1]?.includes(";")
+    && args.slice(2).every(arg => arg && !arg.startsWith("-"))) {
+    const ranges = args[1].split(";");
+    if (ranges.length <= 32 && ranges.every(range => isSedLinePrint(range.trim()))) return true;
+  }
   if (!args.length || !args.some((token) => token === "-n" || token === "--quiet" || token === "--silent")) return false;
   if (args.some((token) => token === "-f" || token === "--file" || token.startsWith("--file=") || token === "--in-place" || token.startsWith("--in-place=") || (/^-[^-]/.test(token) && token !== "-n" && token !== "-e"))) return false;
   const scripts = [];

@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- 修复普通本地会话对 `realpath`、`sed -n` 多段打印、工作区内 Git 公共目录查询和跨行只读命令的误拦。批量查询仍逐条校验，保留写入门禁及定时任务和远程命令的限制。
+
 - 自动分配任务 ID 时跳过无关历史任务。存储标记与任务库冲突时停止导入，防止旧快照覆盖新状态。受控部署中断后，`service:start` 核验待切换版本再恢复。
 
 - 修复任务历史增长时控制服务可能耗尽堆内存并反复重启的问题。受控实例按任务更新 SQLite 当前状态，任务列表支持流式读取，后台对账独立运行。首次切换会导入 JSON 账本，回退旧版本前须导出最新状态，详见[存储与恢复](docs/task-retention-recovery.md)。

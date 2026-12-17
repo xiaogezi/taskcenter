@@ -19,7 +19,7 @@ import { boundedResponse } from "../scripts/bounded-response.mjs";
 // Argument-policy cases also need installed executables now. Keep missing tools
 // as explicit deny assertions instead of assuming every CI host has macOS CLIs.
 function installedInspection(command, cwd = process.cwd(), path = process.env.PATH || "") {
-  const batch = inspectionBatch(command);
+  const batch = inspectionBatch(command, { allowLineBreaks: true });
   return Boolean(batch?.every(({ words }) => {
     const tokens = [...words];
     if (!isTrustedInspectionEntry(tokens[0], { cwd, path })) return false;
@@ -756,6 +756,36 @@ test("L0 UTC 仅允许独立的 date -u 和可信代理", async () => {
   for (const result of results) if (result.code === 0) assert.match(result.stdout, /L0.*快速放行/);
 });
 
+test("L0 普通本地会话识别路径、分段打印和跨行查询，逐条拒绝副作用", async () => {
+  const identity = { session_id: "literal-local-queries", cwd: rootPath };
+  assert.equal((await runHook("session-start", "codex", identity)).code, 0);
+  const check = (cmd, env) => runHook("pre-tool-use", "codex", {
+    ...identity, tool_name: "exec_command", tool_input: { cmd },
+  }, [], base, env);
+  for (const cmd of [
+    "realpath 'path with spaces' README.md", "realpath -- README.md", "rtk proxy realpath README.md",
+    "sed -n '1,23p;194,215p;256,264p;556,559p' README.md",
+    "rtk proxy sed -n '1p; 3,$p' README.md",
+    "git rev-parse --git-common-dir", "git rev-parse --show-toplevel --git-common-dir",
+    "rtk proxy git -C . rev-parse --show-toplevel --git-common-dir HEAD",
+    "pwd &&\n  pwd;\n\npwd |\n head -1",
+  ]) assertInstalledL0(await check(cmd), cmd, rootPath);
+  const bin = join(tempDir, "shadow-realpath");
+  await mkdir(bin);
+  await writeFile(join(bin, "realpath"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  assert.equal((await check("realpath README.md", { PATH: `${bin}:${process.env.PATH}` })).code, 2);
+  for (const cmd of [
+    "realpath", "realpath --unknown file", "realpath secrets/auth.json", "realpath file > output",
+    "rtk proxy realpath $(pwd)", "realpath README.md &&\n touch sentinel", "pwd;\n\nrm sentinel",
+    "sed -n '1p;2w out' README.md", "sed -n '1p;2e' README.md", "sed -n '1p;2p' -i README.md",
+    "sed -n '1p;2p' --expression='3w out' README.md", "sed -n '1p;2p' .env",
+    "sed -n '1p;2p' -e '3w out' README.md", `sed -n '${Array(33).fill("1p").join(";")}' README.md`,
+    "sh -c 'realpath README.md'", "sh -c \"sed -n '1p;2p' README.md\"", "sh -c 'git rev-parse --git-common-dir'",
+    "git rev-parse --show-toplevel --git-common-dir HEAD --git-dir",
+    `git -C '${tempDir}' rev-parse --show-toplevel --git-common-dir HEAD`,
+  ]) assert.equal((await check(cmd)).code, 2, cmd);
+});
+
 test("L0 仅向已登记且无任务 Session 放行确定性只读命令", async () => {
   const sessionId = "019f0000-0000-7000-8000-000000000089";
   assert.equal((await runHook("session-start", "codex", { session_id: sessionId, cwd: "/work" })).code, 0);
@@ -913,6 +943,7 @@ test("L0 逐条识别历史查询包装和网络参数，拒绝混合副作用",
     "ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 user@example.com 'cat /tmp/auth.json'",
     "ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 user@example.com '/tmp/hostname'",
     "ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 user@example.com 'git status'",
+    "ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 user@example.com 'git rev-parse --git-common-dir'",
   ]) assert.equal((await check(cmd)).code, 2, cmd);
   if (existsSync("/usr/bin/curl")) {
     await writeFile(join(home, ".curlrc"), "output = sentinel\n");
@@ -1471,6 +1502,9 @@ test("scheduled_readonly 仅绕过 active task 并限制为 inStory 精确只读
     { tool_name: "Glob", tool_input: { path: instoryRoot, pattern: "../**/*" } },
     { tool_name: "exec_command", tool_input: { cmd: "git branch --show-current" } },
     { tool_name: "exec_command", tool_input: { cmd: "git status | cat" } },
+    { tool_name: "exec_command", tool_input: { cmd: "rtk sed -n '1p;3p' 'project-context/status.md'" } },
+    { tool_name: "exec_command", tool_input: { cmd: "realpath 'project-context/status.md'" } },
+    { tool_name: "exec_command", tool_input: { cmd: "git rev-parse --git-common-dir" } },
     { tool_name: "exec_command", tool_input: { cmd: `rtk sed -i '' '1d' '${reportPath}'` } },
     { tool_name: "exec_command", tool_input: { cmd: `rtk sed -n '1,20p' '${reportPath}' '${join(instoryRoot, "README.md")}'` } },
     { tool_name: "exec_command", tool_input: { cmd: `rtk sed -n '1,20d' '${reportPath}'` } },
