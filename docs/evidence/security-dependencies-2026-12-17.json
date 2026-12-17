@@ -1,0 +1,101 @@
+{
+  "date": "2026-12-17",
+  "base_revision": "f013ce6b3d799f90fdd0464fc43f355b24248878",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v26.7.0",
+    "npm": "11.19.0"
+  },
+  "decision": "维护者批准升级至 vinext 1.2.0，重校准本机超限的六项指标，保留最大 JS 文件原基线。逐项累计增长 2% 预警、5% 失败。验证后仅部署到本机。",
+  "rationale": [
+    "Vite 8.3.8 与直接使用的 Rolldown 1.2.19 共用修复后的构建引擎。vinext 1.2.0 与 @vitejs/plugin-rsc 0.5.37 兼容现有 React 19.2.9，使用官方 @vercel/og 1.0.3，内含 Satori 0.33.5。",
+    "只覆盖 Satori 无法替换旧 OG 包内嵌的实现。只替换 OG 仍超过原生产预算。新版框架提供 HarfBuzz 构建适配，保留页面、路由与现有 Node 生产入口。",
+    "Satori 0.33.5 的直接 fflate 由 0.7.3 限定到修复版 0.7.5。上游解除固定版本后复查该限定。OG 自带的两个 JS 包只使用内嵌的 inflateSync，未找到公告涉及的 unzipSync。",
+    "增长主要来自 vinext 客户端和服务端代码、OG 字体与排版库，以及完整开发安装的可选 sharp 原生库。生产裁剪继续排除开发和可选依赖。"
+  ],
+  "advisories": [
+    "GHSA-p4f5-76q4-ffq7",
+    "GHSA-wx4j-mvgx-mqwp",
+    "GHSA-px8p-9vwx-vf98",
+    "GHSA-8969-277p-8rrm"
+  ],
+  "previous": {
+    "baseline_report": "docs/evidence/toolchain-a-2026-10-08.json",
+    "baseline_bytes": {
+      "client_bytes": 324998,
+      "client_gzip_bytes": 100319,
+      "largest_js_bytes": 189757,
+      "server_bytes": 657936,
+      "production_dependency_bytes": 50093930,
+      "release_bytes": 53606123,
+      "development_dependency_bytes": 206652146
+    },
+    "release_revision": "41ef705e0283b4c5c7fe0658c69170cafa360ced",
+    "release_metrics": {
+      "client_bytes": 303285,
+      "client_gzip_bytes": 94396,
+      "largest_js_bytes": 189686,
+      "server_bytes": 622402,
+      "production_dependency_bytes": 52108466,
+      "release_bytes": 56001044
+    }
+  },
+  "calibration": {
+    "kind": "manual_from_actual_clean_install",
+    "algorithm": "artifact-size/v1",
+    "measured_at": "2026-12-17T07:33:50.786Z",
+    "install_strategy": "npm ci; build; npm prune --omit=dev --omit=optional",
+    "clean_build_metrics": {
+      "client_bytes": 485557,
+      "client_gzip_bytes": 147330,
+      "largest_js_bytes": 190033,
+      "server_bytes": 715344,
+      "development_dependency_bytes": 242806193
+    },
+    "pruned_release_metrics": {
+      "client_bytes": 485557,
+      "client_gzip_bytes": 147330,
+      "largest_js_bytes": 190033,
+      "server_bytes": 715344,
+      "production_dependency_bytes": 63922084,
+      "release_bytes": 68118860
+    },
+    "delta_from_previous_baseline_bytes": {
+      "client_bytes": 160559,
+      "client_gzip_bytes": 47011,
+      "largest_js_bytes": 276,
+      "server_bytes": 57408,
+      "development_dependency_bytes": 36154047,
+      "production_dependency_bytes": 13828154,
+      "release_bytes": 14512737
+    },
+    "retained_baseline_metrics": [
+      "largest_js_bytes"
+    ],
+    "input_hash": "72f0fc5d25b44eca90bc395bb799f5bc7ca5dccd96093ba45b21760aba3013cf",
+    "output_hash": "ba5d410c7d696391262f9a345276dc623b923a0531fdf17ed53b1aef2ac3819e",
+    "lock_hash": "bd6461506e81ec1f14cc591eb068b0b00b266764d276f8fbff155dbede69e863",
+    "dependency_hash": "c59eaa1aeee1e6268b5285c2eddeb8d011cb0af88bd1f39da83c6b1ef65a6fbd",
+    "note": "release_bytes 为写入本记录和预算配置前的隔离候选值，后续文档及配置字节计入累计增量。原基线与本次实测值均为逻辑字节。"
+  },
+  "validation": {
+    "production_audit": {
+      "before": 4,
+      "after": 0
+    },
+    "full_audit": {
+      "before": 12,
+      "after": 8,
+      "remaining": "开发工具中的 minimatch、semver 和 TypeScript ESLint 依赖链"
+    },
+    "pruned_startup": {
+      "pages": 6,
+      "tools": 37,
+      "sync": true,
+      "watcher": true
+    },
+    "og_probe": "在独立副本中经 vinext 构建临时路由后裁剪生产依赖。验证 SVG 文本转义、HTTP 200、PNG 签名和 144×48 尺寸。直接由 Node ESM 加载原始 OG 包缺少框架构建转换，测试路由未进入应用。"
+  },
+  "rollback": "服务切换失败由受控部署恢复上一已验证版本。源码回退时对本次独立提交执行反向提交，恢复配套清单、锁文件与原预算，经 npm ci 和完整验证后再受控部署。"
+}

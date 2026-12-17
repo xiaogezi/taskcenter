@@ -4,6 +4,7 @@ import test from "node:test";
 import { classifyMessage } from "../scripts/classify-message.mjs";
 
 const root = new URL("../", import.meta.url);
+const origin = "http://localhost:3000";
 const dashboardPath = process.env.TASKCENTER_DASHBOARD_PATH || ".local/test-dashboard.json";
 const integrationMode = process.env.TASKCENTER_TEST_MODE === "integration";
 
@@ -16,7 +17,7 @@ async function render(pathname = "/") {
   serverUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: handler } = await import(serverUrl.href);
   return handler(
-    new Request(new URL(pathname, "http://localhost"), { headers: { accept: "text/html" } }),
+    new Request(new URL(pathname, origin), { headers: { accept: "text/html" } }),
     { waitUntil() {} },
   );
 }
@@ -102,7 +103,7 @@ test("服务端只保留新版任务入口", async () => {
 
   const rootResponse = await render("/");
   assert.equal(rootResponse.status, 307);
-  assert.equal(rootResponse.headers.get("location"), "http://localhost/tasks");
+  assert.equal(new URL(rootResponse.headers.get("location"), origin).href, `${origin}/tasks`);
 
   const legacyResponse = await render("/legacy");
   assert.equal(legacyResponse.status, 404);

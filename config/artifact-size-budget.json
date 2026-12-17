@@ -20,19 +20,19 @@
   ],
   "profiles": {
     "darwin-arm64/v26.7.0/11.19.0": {
-      "baseline_revision": "git_worktree_snapshot:201e567b335133e09990718fc4e2b210b94b9a4a/toolchain-a-2026-10-08",
-      "measured_at": "2026-10-08T11:15:13.041Z",
+      "baseline_revision": "git_worktree_snapshot:f013ce6b3d799f90fdd0464fc43f355b24248878/security-dependencies-2026-12-17",
+      "measured_at": "2026-12-17T07:33:50.786Z",
       "install_strategy": "npm ci; build; npm prune --omit=dev --omit=optional",
       "metrics": {
         "client_bytes": {
-          "baseline_bytes": 324998,
-          "warn_bytes": 331497,
-          "max_bytes": 341247
+          "baseline_bytes": 485557,
+          "warn_bytes": 495268,
+          "max_bytes": 509834
         },
         "client_gzip_bytes": {
-          "baseline_bytes": 100319,
-          "warn_bytes": 102325,
-          "max_bytes": 105334
+          "baseline_bytes": 147330,
+          "warn_bytes": 150276,
+          "max_bytes": 154696
         },
         "largest_js_bytes": {
           "baseline_bytes": 189757,
@@ -40,30 +40,30 @@
           "max_bytes": 199244
         },
         "server_bytes": {
-          "baseline_bytes": 657936,
-          "warn_bytes": 671094,
-          "max_bytes": 690832
+          "baseline_bytes": 715344,
+          "warn_bytes": 729650,
+          "max_bytes": 751111
         },
         "production_dependency_bytes": {
-          "baseline_bytes": 50093930,
-          "warn_bytes": 51095808,
-          "max_bytes": 52598626
+          "baseline_bytes": 63922084,
+          "warn_bytes": 65200525,
+          "max_bytes": 67118188
         },
         "release_bytes": {
-          "baseline_bytes": 53606123,
-          "warn_bytes": 54678245,
-          "max_bytes": 56286429
+          "baseline_bytes": 68118860,
+          "warn_bytes": 69481237,
+          "max_bytes": 71524803
         },
         "development_dependency_bytes": {
-          "baseline_bytes": 206652146,
-          "warn_bytes": 210785188,
-          "max_bytes": 216984753
+          "baseline_bytes": 242806193,
+          "warn_bytes": 247662316,
+          "max_bytes": 254946502
         }
       },
-      "baseline_input_hash": "e98a74773d94283dfeb376bfff20fdd3f84c6325955b3d60dff6c8809ca4f4b2",
-      "baseline_output_hash": "b67b2fd7b26a01f867f0e0f43109a316b313cd7eb78f459a0f08407b4e75e97f",
-      "baseline_lock_hash": "828faeb996e061de5ae6b3a49c6a0d20f741b8c4f9ba14892e07c7d85dc5db16",
-      "baseline_report": "docs/evidence/toolchain-a-2026-10-08.json"
+      "baseline_input_hash": "72f0fc5d25b44eca90bc395bb799f5bc7ca5dccd96093ba45b21760aba3013cf",
+      "baseline_output_hash": "ba5d410c7d696391262f9a345276dc623b923a0531fdf17ed53b1aef2ac3819e",
+      "baseline_lock_hash": "bd6461506e81ec1f14cc591eb068b0b00b266764d276f8fbff155dbede69e863",
+      "baseline_report": "docs/evidence/security-dependencies-2026-12-17.json"
     }
   },
   "uncalibrated_environments": [
