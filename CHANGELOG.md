@@ -4,6 +4,8 @@ All notable changes to TaskCenter are documented here.
 
 ## Unreleased
 
+- jev-rerank 免任务通道只接受内联文本与代码；需读取和发送图片文件时继续走正常授权流程。
+
 - 升级开发工具 typescript-eslint 至 8.76.0，更新其 minimatch 至 11.0.13 及开发依赖中的 semver 至 6.3.2 和 7.8.6，修复剩余 8 条 npm 审计告警。生产依赖和 ESLint 规则不变。
 
 - 升级到 Vite 8.3.8、Rolldown 1.2.19 和 vinext 1.2.0，修复 Vite 开发服务器与 OG 图片生成链的安全告警。保留 React 19.2.9。按[本机实测记录](docs/evidence/security-dependencies-2026-12-17.json)重新校准六项体积基线，保留最大 JS 文件上限和原有预警、失败比例。

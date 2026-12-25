@@ -114,7 +114,7 @@ test("audited jev-rerank version adapter accepts only exact trusted entries", t 
   assert.equal(inspectTrustedCli(["rtk", "proxy", alias, "--version"], options), true);
 });
 
-test("jev-rerank exploration validates modes, arguments, images and fingerprints", t => {
+test("jev-rerank exploration accepts inline text but not local image files", t => {
   const home = mkdtempSync(join(tmpdir(), "jev-rerank-explore-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const root = join(home, "Documents/project/jev-rerank");
@@ -135,7 +135,7 @@ test("jev-rerank exploration validates modes, arguments, images and fingerprints
     assert.equal(rerankExplorationAllowed(value, options), true);
   }
   const image = { query: "find the error state", candidates: [{ id: "a", image: join(home, "screen.png") }] };
-  assert.equal(rerankExplorationAllowed(command("image", image), options), true);
+  assert.equal(rerankExplorationAllowed(command("image", image), options), false);
   assert.equal(rerankExplorationAllowed(`${alias} --mode=text --model jev-latest --timeout 2 --no-log --json=${quote(JSON.stringify(text))}`, options), true);
   assert.equal(rerankExplorationAllowed(`rtk proxy jev-rerank --mode text --json ${quote(JSON.stringify(text))}`, { ...options, env: { PATH: dirname(alias) } }), true);
   assert.equal(rerankExplorationAllowed(command("code", text, python), options), true);
@@ -144,10 +144,7 @@ test("jev-rerank exploration validates modes, arguments, images and fingerprints
   assert.equal(rerankExplorationAllowed(command("code", text) + " input.json", options), false);
   assert.equal(rerankExplorationAllowed(command("code", text) + " | cat", options), false);
   assert.equal(rerankExplorationAllowed(command("code", { ...text, candidates: [{ id: "a", text: "x", image: "/x.png" }] }), options), false);
-  for (const name of [".env", "id_rsa"]) {
-    assert.equal(rerankExplorationAllowed(command("image", { query: "q", candidates: [{ id: "a", image: join(home, name) }] }), options), false);
-  }
-  assert.equal(rerankExplorationAllowed(command("image", { query: "q", candidates: [{ id: "a", image: "relative.png" }] }), options), false);
+  assert.equal(rerankExplorationAllowed(command("text", image), options), false);
   writeFileSync(installed, "changed");
   assert.throws(() => rerankExplorationAllowed(command("code", text), options), /JEV_RERANK_AUDIT_FINGERPRINT_MISMATCH.*jev-rerank/);
 });
