@@ -27,17 +27,10 @@ jobs:
         include:
           - os: ubuntu-latest
             node: 22.13.0
-            run_tests: true
             run_production_budget: false
             run_knip: true
-          - os: windows-latest
-            node: 22.13.0
-            run_tests: false
-            run_production_budget: false
-            run_knip: false
           - os: macos-15
             node: 26.7.0
-            run_tests: true
             run_production_budget: true
             run_knip: false
     runs-on: ${{ matrix.os }}
@@ -65,7 +58,6 @@ jobs:
         run: npm run typecheck
 
       - name: Test suite and production build
-        if: matrix.run_tests
         run: npm test
 
       - name: Verify calibrated production closure and platform budget
