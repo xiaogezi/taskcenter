@@ -31,23 +31,28 @@ function buildHandoffPackage({ currentTask = null, tasks = [], reasons = [] } = 
   const subject = task.currentSubject
     ? `${task.currentSubject.type}:${task.currentSubject.value || "none"}`
     : task.currentRevision || "未记录";
+  const field = (value, bytes) => truncateUtf8(String(value ?? "未记录"), bytes);
   const lines = [
     "# TaskCenter Session Handoff",
-    `目标：${task.goal || task.title || "未记录"}`,
-    `约束：${list(task.nonGoals?.length ? task.nonGoals : task.scope)}`,
-    `当前 Subject/Revision：${subject}`,
-    `已完成变更：${list(task.changedFiles)}`,
-    `验证和审查结果：验证=${task.verificationStatus || "unknown"}；审查=${task.reviewStatus || "unknown"}`,
-    `未决问题：${list(task.openQuestions)}`,
-    `下一步：${task.nextAction || "继续当前任务的下一未完成步骤"}`,
+    `任务ID：${field(task.id || "未记录",120)}`,
+    `目标：${field(task.goal || task.title || "未记录",200)}`,
+    `当前 Subject/Revision：${field(subject,160)}`,
+    `下一步：${field(task.nextAction || "继续当前任务的下一未完成步骤",240)}`,
+    `验证和审查结果：验证=${field(task.verificationStatus || "unknown",40)}；审查=${field(task.reviewStatus || "unknown",40)}`,
+    `未决问题：${boundedList(task.openQuestions,65)}`,
+    `约束：${boundedList(task.nonGoals?.length ? task.nonGoals : task.scope,65)}`,
+    `已完成变更：${boundedList(task.changedFiles,65)}`,
     `换会话原因：${reasons.join(", ") || "none"}`,
     "语义边界：同一 Session 可顺序承载多个任务；同一时间只允许一个活跃任务。",
+    "详情请按任务ID查询原 TaskCenter 任务，交接摘要不是执行授权。",
   ];
-  return truncateUtf8(lines.join("\n"), 2_048);
+  return lines.join("\n");
 }
 
-function list(values) {
-  return Array.isArray(values) && values.length ? values.join("；") : "无";
+function boundedList(values, bytes) {
+  if (!Array.isArray(values) || !values.length) return "无";
+  const prefix=values.slice(0,3).map(value=>truncateUtf8(String(value),bytes)).join("；");
+  return values.length>3?`${prefix}；另有 ${values.length-3} 项（查原任务）`:prefix;
 }
 
 function truncateUtf8(value, maxBytes) {

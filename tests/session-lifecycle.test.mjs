@@ -75,3 +75,18 @@ test("task_close 按新目标、上下文和预计续轮给出建议", () => {
   }
   assert.equal(recommendTaskClose().action, "continue");
 });
+
+test("长变更清单不能挤掉任务身份、验证、未决问题和下一步",()=>{
+  const long={...task,id:"task-20261228-1",changedFiles:Array.from({length:70},(_,i)=>"src/很长的文件夹路径/".repeat(5)+i+".mjs")};
+  const handoff=recommendSessionLifecycle({usage:{projectChanged:true},currentTask:long}).handoff;
+  for(const text of ["任务ID：task-20261228-1","目标：生成可靠的用量报告","下一步：补充独立审查","验证=passed","审查=pending","官方费率缺失","顺序承载多个任务","另有 67 项"])assert.ok(handoff.includes(text),text);
+  assert.ok(Buffer.byteLength(handoff)<=2048);
+});
+
+test("极端长 Unicode 字段仍保留关键交接标签，且不切坏字符",()=>{
+  const long={...task,id:"task-abc",goal:"😀".repeat(1000),nextAction:"下一步".repeat(1000),currentSubject:{type:"snapshot",value:"🧩".repeat(500)},
+    scope:Array(30).fill("约束".repeat(100)),openQuestions:Array(10).fill("未决".repeat(100)),changedFiles:Array(70).fill("变化".repeat(100))};
+  const h=recommendSessionLifecycle({usage:{projectChanged:true},currentTask:long}).handoff;
+  for(const key of ["任务ID：task-abc","目标：","当前 Subject/Revision：","下一步：","验证和审查结果：","未决问题：","语义边界："])assert.ok(h.includes(key),key);
+  assert.ok(Buffer.byteLength(h)<=2048);assert.ok(!h.includes("�"));
+});
