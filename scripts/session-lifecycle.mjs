@@ -69,9 +69,20 @@ export function machineHandoff(task = {}) {
     changed_files: task.changedFiles || [], verification: task.verificationStatus || "unknown", review: task.reviewStatus || "unknown",
     unresolved: task.openQuestions || [], next_action: task.nextAction || "",
   };
-  for (const key of ["constraints", "changed_files", "unresolved"]) packet[key] = packet[key].slice(0, 3).map((item) => truncateUtf8(String(item), 100));
-  packet.goal = truncateUtf8(packet.goal, 300);
-  packet.next_action = truncateUtf8(packet.next_action, 200);
+  // Even a small packet can be incomplete: the per-field caps apply
+  // before the overall 2 KB limit. Signal every omission to the consumer.
+  const bound = (value, budget) => {
+    const text = String(value);
+    const bounded = truncateUtf8(text, budget);
+    if (text !== bounded) packet.details_in_task = true;
+    return bounded;
+  };
+  for (const key of ["constraints", "changed_files", "unresolved"]) {
+    if (packet[key].length > 3) packet.details_in_task = true;
+    packet[key] = packet[key].slice(0, 3).map((item) => bound(item, 100));
+  }
+  packet.goal = bound(packet.goal, 300);
+  packet.next_action = bound(packet.next_action, 200);
   if (Buffer.byteLength(JSON.stringify(packet)) > 2048) {
     packet.subject = task.currentSubject ? { type: task.currentSubject.type, value: truncateUtf8(task.currentSubject.value || "", 150) } : null;
     packet.constraints = []; packet.changed_files = []; packet.unresolved = [];
