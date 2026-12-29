@@ -90,3 +90,29 @@ test("极端长 Unicode 字段仍保留关键交接标签，且不切坏字符",
   for(const key of ["任务ID：task-abc","目标：","当前 Subject/Revision：","下一步：","验证和审查结果：","未决问题：","语义边界："])assert.ok(h.includes(key),key);
   assert.ok(Buffer.byteLength(h)<=2048);assert.ok(!h.includes("�"));
 });
+
+test("机器接力省略第4项时显式要求查原任务",()=>{
+  const short=["1","2","3","4"];
+  const input={id:"task-id",sessionId:"session-id",nonGoals:short,changedFiles:short,openQuestions:short,nextAction:"continue"};
+  const packet=machineHandoff(input);
+  assert.equal(packet.task_id,input.id);
+  assert.equal(packet.details_in_task,true);
+  for(const field of ["constraints","changed_files","unresolved"])assert.deepEqual(packet[field],short.slice(0,3));
+  assert.ok(Buffer.byteLength(JSON.stringify(packet))<=2048);
+});
+test("机器接力字段截断也显式要求查原任务",()=>{
+  for(const input of [{goal:"目标".repeat(100)},{nextAction:"下一步".repeat(100)},{openQuestions:["问题".repeat(100)]},{nonGoals:["约束".repeat(100)]},{changedFiles:["文件".repeat(100)]}]){
+    const packet=machineHandoff({id:"stable-task",...input});
+    assert.equal(packet.task_id,"stable-task");assert.equal(packet.details_in_task,true);
+    assert.ok(Buffer.byteLength(JSON.stringify(packet))<=2048);
+    assert.ok(!JSON.stringify(packet).includes("�"));
+  }
+});
+test("无省略的短机器接力仍保留原完整合同",()=>{
+  const input={id:"task-id",sessionId:"session-id",goal:"goal",nonGoals:["one"],changedFiles:["file"],openQuestions:["question"],nextAction:"continue"};
+  const packet=machineHandoff(input);
+  assert.equal(packet.details_in_task,undefined);
+  assert.equal(packet.next_action,input.nextAction);
+  assert.deepEqual(packet.unresolved,input.openQuestions);
+  assert.deepEqual(packet.constraints,input.nonGoals);
+});
